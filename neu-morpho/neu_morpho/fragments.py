@@ -10,7 +10,8 @@ Filesystem-backed.
 ``h`` prefix keeps a bucket from parsing as a body id, which is how the old flat layout
 is recognized and refused.
 
-Meshes (``.drc``) and skeletons (``.skel``) share the layout, each in its own store.
+Meshes (``.ngmesh``, lossless so stage 2 can weld them) and skeletons (``.skel``) share
+the layout, each in its own store.
 Skeleton fragments use the precomputed encoding but hold **zyx** global-nm vertices, the
 space stage 2 fuses in; the zyx->xyz flip happens once, at output.
 """

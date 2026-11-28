@@ -1,4 +1,4 @@
-"""Mesh smoothing: before decimation, recorded in the plan, warned of across blocks."""
+"""Mesh smoothing: before decimation, recorded in the plan, seamless across blocks."""
 
 import json
 
@@ -9,7 +9,6 @@ pytest.importorskip("vol2mesh")
 
 from neu_morpho import pipeline  # noqa: E402
 from neu_morpho.config import MeshConfig  # noqa: E402
-from neu_morpho.coords import physical_box  # noqa: E402
 from neu_morpho.mesh import mesh_block  # noqa: E402
 
 
@@ -27,9 +26,8 @@ def test_smoothing_runs_before_decimation(monkeypatch):
                         lambda self, n, **kw: (calls.append("smooth"), smooth(self, n, **kw))[1])
     monkeypatch.setattr(Mesh, "simplify",
                         lambda self, f, **kw: (calls.append("simplify"), simplify(self, f, **kw))[1])
-    region = (slice(0, 32),) * 3
-    mesh_block(_ball(), physical_box(region, (8, 8, 8)),
-               MeshConfig(mesh_scale=0, block_shape=(32, 32, 32), smoothing_iterations=3))
+    mesh_block(_ball(), MeshConfig(mesh_scale=0, block_shape=(32, 32, 32), smoothing_iterations=3),
+               voxel_size_zyx=(8, 8, 8))
     assert calls == ["smooth", "simplify"]
 
 
@@ -47,11 +45,10 @@ def _roughness(mesh) -> float:
 
 
 def test_smoothing_takes_the_steps_out_of_a_blocky_surface():
-    region = (slice(0, 32),) * 3
     rough = {n: _roughness(mesh_block(
-        _ball(), physical_box(region, (8, 8, 8)),
-        MeshConfig(mesh_scale=0, block_shape=(32, 32, 32), decimation_fraction=1.0,
-                   smoothing_iterations=n))[1]) for n in (0, 10)}
+        _ball(), MeshConfig(mesh_scale=0, block_shape=(32, 32, 32), decimation_fraction=1.0,
+                            smoothing_iterations=n), voxel_size_zyx=(8, 8, 8))[1])
+             for n in (0, 10)}
     assert rough[10] < 0.5 * rough[0]
 
 
@@ -67,17 +64,12 @@ def _volume(tmp_path):
     return src
 
 
-def test_the_plan_carries_smoothing_and_warns_across_blocks(tmp_path, caplog):
+def test_the_plan_carries_smoothing(tmp_path):
     src = _volume(tmp_path)
-    common = dict(work_dir=str(tmp_path / "work"), stages=("mesh",), mesh_scale=0,
-                  occupancy_scale=-1, metrics_db=False, mesh_smoothing=5)
-    with caplog.at_level("WARNING", logger="neu-morpho"):
-        one = pipeline.plan(src, src, block=(32, 32, 32), **common)
-    assert one.mesh_smoothing == 5 and "moves the seams" not in caplog.text
-    with caplog.at_level("WARNING", logger="neu-morpho"):
-        pipeline.plan(src, src, block=(16, 16, 16), **common)
-    assert "mesh smoothing on 8 blocks" in caplog.text
-
+    one = pipeline.plan(src, src, work_dir=str(tmp_path / "work"), stages=("mesh",),
+                        mesh_scale=0, occupancy_scale=-1, metrics_db=False, mesh_smoothing=5,
+                        block=(16, 16, 16))
+    assert one.mesh_smoothing == 5
     pipeline.run(one)
     plan = json.loads((tmp_path / "work" / "run_plan.json").read_text())
     assert plan["stages"]["mesh"]["mesh_smoothing"] == 5

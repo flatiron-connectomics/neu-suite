@@ -15,6 +15,7 @@ class _Flaky:
 
     def __init__(self, array, failures, message=TRANSIENT):
         self.array, self.failures, self.message, self.reads = array, failures, message, 0
+        self.shape = array.shape
 
     def read_region(self, region):
         self.reads += 1

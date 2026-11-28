@@ -93,7 +93,9 @@ class Plan:
     max_consecutive_failures: int
     resume: bool
     extra: dict                             #: recorded in run_plan.json as-is
-    mesh_smoothing: int = 0                 #: Laplacian passes per mesh block
+    mesh_smoothing: int = 2                 #: Laplacian passes per mesh block
+    mesh_dust_area_nm2: float = 5e4         #: stage-2 dust threshold (0 = keep all)
+    mesh_drop_cavities: bool = True         #: stage-2: drop enclosed inward-facing shells
 
     @property
     def db_path(self) -> str | None:
@@ -142,7 +144,8 @@ def plan(src: str, dst: str, *, work_dir: str | None = None,
          limit_bodies: int | None = None, metrics_db: bool = True,
          seg_encoding: str = "compressed_segmentation",
          max_consecutive_failures: int = 10, resume: bool = True,
-         mesh_smoothing: int = 0,
+         mesh_smoothing: int = 2, mesh_dust_area_nm2: float = 5e4,
+         mesh_drop_cavities: bool = True,
          extra: Mapping[str, Any] | None = None) -> Plan:
     """Resolve and check a run against ``src``'s pyramid; logs the plan. Writes nothing.
 
@@ -154,7 +157,9 @@ def plan(src: str, dst: str, *, work_dir: str | None = None,
     copies every scale in the seg stage. ``extra_stages`` names stages another package
     runs (see the module docstring), each with its scale index; ``extra`` is recorded
     in ``run_plan.json``. ``mesh_smoothing`` is Laplacian passes on each block's mesh
-    before decimation; over more than one block it also moves the seams, and is warned of.
+    before decimation (each pass widens the halo the block is read with by one voxel).
+    ``mesh_dust_area_nm2`` and ``mesh_drop_cavities`` are the assembled body's cleanup
+    (``mesh.clean_mesh``; ``MeshConfig`` explains the defaults).
 
     Raises ``ValueError`` for an argument the source or the other arguments rule out.
     """
@@ -251,12 +256,10 @@ def plan(src: str, dst: str, *, work_dir: str | None = None,
              planned_blocks=planned, allowlist=allowlist, min_voxels=min_voxels,
              limit_bodies=limit_bodies, metrics_db=metrics_db,
              seg_encoding=seg_encoding, max_consecutive_failures=max_consecutive_failures,
-             resume=resume, extra=dict(extra or {}), mesh_smoothing=int(mesh_smoothing))
+             resume=resume, extra=dict(extra or {}), mesh_smoothing=int(mesh_smoothing),
+             mesh_dust_area_nm2=float(mesh_dust_area_nm2),
+             mesh_drop_cavities=bool(mesh_drop_cavities))
 
-    if mesh_smoothing and planned.get("mesh", 0) > 1:
-        log.warning("mesh smoothing on %d blocks: each block's mesh is closed at the block "
-                    "faces, so smoothing moves the seams between them. A --block covering "
-                    "the volume avoids that.", planned["mesh"])
     log.info("source pyramid:\n%s", describe_scales(src))
     for name, n in planned.items():
         s = by_stage[name]
@@ -293,6 +296,8 @@ def _run_plan(p: Plan, command: str, run_id: str, started: datetime) -> dict:
         "allowlist": p.allowlist, "min_voxels": p.min_voxels,
         "limit_bodies": p.limit_bodies, "resume": p.resume,
         "mesh_smoothing": p.mesh_smoothing,
+        "mesh_dust_area_nm2": p.mesh_dust_area_nm2,
+        "mesh_drop_cavities": p.mesh_drop_cavities,
         "scales": {k: s.index for k, s in p.scales.items() if k in p.stages},
         **p.extra,
         "planned_blocks": dict(p.planned_blocks),
@@ -430,7 +435,9 @@ def _run_stages(p: Plan, client: Any, runners: Mapping[str, StageRunner],
         summaries["mesh"] = meshify(
             scale_spec(src, mesh_s.index), out,
             MeshConfig(mesh_scale=mesh_s.index, block_shape=p.block,
-                       smoothing_iterations=p.mesh_smoothing),
+                       smoothing_iterations=p.mesh_smoothing,
+                       dust_area_nm2=p.mesh_dust_area_nm2,
+                       drop_cavities=p.mesh_drop_cavities),
             mesh_voxel_size=mesh_s.voxel_size, mesh_origin_nm=mesh_s.frame.origin_nm,
             allowlist=allow, roi=p.rois["mesh"],
             db_path=db_path, max_consecutive_failures=p.max_consecutive_failures,

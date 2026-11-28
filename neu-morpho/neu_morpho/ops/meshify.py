@@ -12,6 +12,7 @@ voxel sizes (nm), and the meshing scale's origin (nm), which places the vertices
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import os
 from typing import Any, Sequence
@@ -21,8 +22,9 @@ from blockrun import Manifest, block_map, iter_blocks
 
 from ..allowlist import load_allowlist
 from ..config import MeshConfig, OutputConfig
-from ..coords import block_chunk_shape_xyz, physical_box
-from ..mesh import assemble_body, mesh_block, mesh_metrics
+from ..coords import block_chunk_shape_xyz
+from ..halo import halo_region
+from ..mesh import assemble_body, clean_mesh, cleanup_stats_summary, mesh_block, mesh_metrics
 from ..occupancy import occupied_blocks
 from ..precomputed import check_quantization, write_body_multires, write_mesh_info
 from .. import fragments as _frag
@@ -40,15 +42,18 @@ logger = logging.getLogger(__name__)
 def _chunk_block(block, *, seg_spec: dict, chunked_dir: str, mesh_cfg: MeshConfig,
                  allow: set[int] | None, mesh_voxel_size: Sequence[float],
                  mesh_origin_nm: Sequence[float] = (0.0, 0.0, 0.0)) -> tuple:
-    """Mesh one block into fragments. The read retries transient store errors; one
-    that persists still fails the stage (see ``ops/manifest.py``)."""
+    """Mesh one block, read with its halo, into fragments. The read retries transient
+    store errors; one that persists still fails the stage (see ``ops/manifest.py``)."""
     from neu_vol.backends.base import open_backend
     from neu_vol.retry import with_retry
 
-    seg = with_retry(lambda: open_backend(seg_spec).read_region(block.region),
-                     label=f"mesh block {block.index}")       # one block at the mesh scale
-    meshes = mesh_block(seg, physical_box(block.region, mesh_voxel_size, mesh_origin_nm),
-                        mesh_cfg, allow)
+    backend = open_backend(seg_spec)
+    read, halo_lo, halo_hi = halo_region(block.region, backend.shape, mesh_cfg.halo_voxels())
+    seg = with_retry(lambda: backend.read_region(read),
+                     label=f"mesh block {block.index}")       # one block + halo, mesh scale
+    meshes = mesh_block(seg, mesh_cfg, allow, start_vox_zyx=[s.start for s in block.region],
+                        halo=(halo_lo, halo_hi), voxel_size_zyx=mesh_voxel_size,
+                        origin_nm_zyx=mesh_origin_nm)
     for body_id, m in meshes.items():
         _frag.write_fragment(chunked_dir, body_id, block.index, m, mesh_cfg.fragment_format)
     return (block.index, "written" if meshes else "empty")
@@ -58,18 +63,22 @@ def _assemble_body(body_id: int, *, chunked_dir: str, out_dir: str, mesh_cfg: Me
                    chunk_shape_xyz: Sequence[int], grid_origin_xyz: Sequence[int]) -> tuple:
     """Returns ``(body_id, status, metrics, info)`` — the driver splits these out.
 
-    Metrics are taken from the assembled LOD-0 mesh, before
-    ``write_body_multires`` decimates it in place for the coarser LODs.
+    Metrics are taken from the assembled and cleaned (``clean_mesh``) LOD-0 mesh,
+    before ``write_body_multires`` decimates it in place for the coarser LODs. ``info``
+    is the cleanup accounting when anything was dropped, else empty.
     Exceptions become ``failed`` via ``manifest.guarded``.
     """
     frags = _frag.read_body_fragments(chunked_dir, body_id, mesh_cfg.fragment_format)
     if not frags:
         return (body_id, "empty", None, {})
     mesh = assemble_body(frags, mesh_cfg)
+    stats: dict = {"body_id": int(body_id)}
+    mesh = clean_mesh(mesh, mesh_cfg, stats=stats)
     metrics = mesh_metrics(mesh)
     n = write_body_multires(out_dir, body_id, mesh, mesh_cfg,
                             chunk_shape_xyz=chunk_shape_xyz, grid_origin_xyz=grid_origin_xyz)
-    return (body_id, "written" if n else "empty", metrics if n else None, {})
+    info = stats if (stats["n_cavities"] or stats["n_dust"]) else {}
+    return (body_id, "written" if n else "empty", metrics if n else None, info)
 
 
 # --------------------------------------------------------------------------- #
@@ -158,7 +167,9 @@ def meshify(
     check_grid(manifest, "chunk",
                grid_record(mesh_cfg.block_shape, mesh_voxel_size,
                            smoothing=int(mesh_cfg.smoothing_iterations),
-                           decimation=float(mesh_cfg.decimation_fraction)),
+                           decimation=float(mesh_cfg.decimation_fraction),
+                           halo=int(mesh_cfg.halo_voxels()),
+                           fragment_format=str(mesh_cfg.fragment_format)),
                stage="mesh", progress_path=progress, record=bool(chunk_todo))
     check_selection(manifest, "chunk", allow, stage="mesh", progress_path=progress,
                     record=bool(chunk_todo))
@@ -171,6 +182,8 @@ def meshify(
         db = MetricsDB(db_path)
     failures: list[dict] = []           # isolated stage-2 failures (see manifest.py)
     failures_path = None
+    cleanup: list[dict] = []            # per-body clean_mesh accounting, where it dropped something
+    cleanup_path = out.work("mesh_cleanup.jsonl")
     breaker = FailureBreaker(max_consecutive_failures)
     try:
         if "chunk" in stages:
@@ -208,6 +221,8 @@ def meshify(
                     breaker.success()
                     if metrics:
                         rows.append((body_id, metrics))
+                    if info:
+                        cleanup.append(info)
                 # One transaction per batch, not per body (see metrics_db).
                 if db is not None and rows:
                     db.update_bodies(rows)
@@ -226,9 +241,17 @@ def meshify(
         if failures:
             logger.warning("assemble: %d bodies failed and were skipped -> %s "
                            "(re-run to retry them)", len(failures), failures_path)
+        if cleanup:
+            # What stage 2 threw away, per body: the dust rows carry centroids, so a
+            # threshold can be checked against synapse positions afterwards.
+            with open(cleanup_path, "w") as f:
+                for row in cleanup:
+                    f.write(json.dumps(row) + "\n")
 
     return {"out_dir": out_dir, "chunked_dir": chunked_dir, "num_blocks": len(blocks),
             "num_bodies_assembled": assembled,
+            "cleanup": cleanup_stats_summary(cleanup),
+            "cleanup_path": cleanup_path if cleanup else None,
             "status_counts": group_counts(manifest, "assemble"),
             "chunk_counts": group_counts(manifest, "chunk"),
             "failed_bodies": [f["body_id"] for f in failures],

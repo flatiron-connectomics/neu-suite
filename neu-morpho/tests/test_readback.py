@@ -70,12 +70,11 @@ def test_read_body_skeleton_rejects_the_no_radius_sentinel(tmp_path):
 
 
 def _cube_mesh(cfg):
-    from neu_morpho.coords import physical_box
     from neu_morpho.mesh import assemble_body, mesh_block
 
     block = np.zeros((24, 24, 24), np.uint64)
     block[6:18, 6:18, 6:18] = 1
-    meshes = mesh_block(block, physical_box((slice(0, 24),) * 3, (8, 8, 8)), cfg)
+    meshes = mesh_block(block, cfg, voxel_size_zyx=(8, 8, 8))
     return assemble_body([meshes[1]], cfg)
 
 

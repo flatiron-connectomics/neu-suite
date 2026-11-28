@@ -20,9 +20,13 @@ class MeshConfig:
     mesh_scale: int = 2
     block_shape: tuple[int, int, int] = (256, 256, 256)   # block size at mesh_scale
 
-    # Per-block simplification in stage 1 (block boundaries are kept fixed).
+    # Per-block simplification in stage 1; the open border on the block faces is pinned.
     decimation_fraction: float = 0.1
-    smoothing_iterations: int = 0
+    # Laplacian passes per block, before decimation. Each pass needs one more voxel of
+    # halo (halo_voxels) for the fragments to still meet exactly. Plain Laplacian
+    # smoothing shrinks: measured on a 3-voxel-wide tube, 2 passes take 3% off the radius,
+    # 5 passes 24%; a 9-voxel tube loses 2% at 5 passes.
+    smoothing_iterations: int = 2
 
     # Multi-resolution output.
     num_lods: int = 3
@@ -34,7 +38,25 @@ class MeshConfig:
     sharded: bool = False
 
     min_segment_voxels: int = 0             # skip bodies smaller than this (if known)
-    fragment_format: str = "drc"            # per-fragment on-disk format (Draco)
+    # Stage-1 fragments on disk. Must be LOSSLESS: stage 2 welds fragments by merging
+    # bitwise-identical face vertices, and Draco quantizes positions per fragment, which
+    # moved the two copies of a seam vertex apart (measured: a tube cut in two came back
+    # as two components from .drc, one from .ngmesh).
+    fragment_format: str = "ngmesh"
+
+    # Stage-2 cleanup of the assembled body (mesh.clean_mesh), recorded per body in
+    # <work_dir>/mesh_cleanup.jsonl. drop_cavities removes every closed surface whose
+    # orientation faces inward — an unlabelled nucleus or organelle inside a soma — which
+    # cannot touch a neurite or a disconnected fragment. dust_area_nm2 drops any other
+    # component (never the largest) below that area; 5e4 nm² is a ~125 nm blob, three
+    # 32 nm voxels across, below any bouton. 0 disables.
+    drop_cavities: bool = True
+    dust_area_nm2: float = 5e4
+
+    def halo_voxels(self) -> int:
+        """Voxels of neighbouring blocks each block is meshed with (``halo.halo_region``):
+        one for the marching-cubes cells that span a face, plus one per smoothing pass."""
+        return 1 + int(self.smoothing_iterations)
 
 
 @dataclass

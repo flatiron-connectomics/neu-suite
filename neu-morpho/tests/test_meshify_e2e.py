@@ -70,6 +70,9 @@ def test_meshify_end_to_end(tmp_path):
     assert {(1, 1, 1), (1, 1, 2)} <= cells300      # xyz: spans z = 0 and 1
 
     assert summary["status_counts"].get("written", 0) >= 3
+    # nothing here is a cavity or dust, so cleanup dropped nothing and wrote no file
+    assert summary["cleanup"]["cavities_dropped"] == 0 and summary["cleanup"]["dust_dropped"] == 0
+    assert summary["cleanup_path"] is None
 
 
 def test_mesh_metrics_land_in_db(tmp_path):
@@ -107,12 +110,11 @@ def test_mesh_metrics_land_in_db(tmp_path):
 def test_mesh_metrics_are_computed_before_lod_decimation():
     """Metrics describe LOD 0, not whatever the multires writer decimated it to."""
     from neu_morpho.mesh import assemble_body, mesh_block, mesh_metrics
-    from neu_morpho.coords import physical_box
 
     block = np.zeros((16, 16, 16), np.uint64)
     block[4:12, 4:12, 4:12] = 1
     cfg = MeshConfig(mesh_scale=0, block_shape=(16, 16, 16), decimation_fraction=1.0)
-    meshes = mesh_block(block, physical_box((slice(0, 16),) * 3, (8, 8, 8)), cfg)
+    meshes = mesh_block(block, cfg, voxel_size_zyx=(8, 8, 8))
     mesh = assemble_body([meshes[1]], cfg)
 
     before = mesh_metrics(mesh)
@@ -125,7 +127,7 @@ def test_count_components_sees_unstitched_fragments():
     """The count is QC: it reports >1 when block fragments failed to weld."""
     from vol2mesh import concatenate_meshes
 
-    from neu_morpho.coords import physical_box
+    from neu_morpho.halo import halo_region
     from neu_morpho.mesh import count_components, mesh_block
 
     vol = np.zeros((32, 16, 16), np.uint64)
@@ -133,8 +135,10 @@ def test_count_components_sees_unstitched_fragments():
     cfg = MeshConfig(mesh_scale=0, block_shape=(16, 16, 16), decimation_fraction=1.0)
     frags = []
     for z0 in (0, 16):
-        box = physical_box((slice(z0, z0 + 16), slice(0, 16), slice(0, 16)), (8, 8, 8))
-        frags.append(mesh_block(vol[z0:z0 + 16], box, cfg)[1])
+        region = (slice(z0, z0 + 16), slice(0, 16), slice(0, 16))
+        read, lo, hi = halo_region(region, vol.shape, cfg.halo_voxels())
+        frags.append(mesh_block(vol[read], cfg, start_vox_zyx=(z0, 0, 0), halo=(lo, hi),
+                                voxel_size_zyx=(8, 8, 8))[1])
 
     merged = concatenate_meshes(frags)
     assert count_components(merged) == 2       # concatenated only

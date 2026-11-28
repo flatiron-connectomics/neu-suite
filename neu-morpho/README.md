@@ -18,7 +18,23 @@ measurement of published meshes and **skeletons**.
 
 Large segments — whose binary mask over a big bounding box would OOM (the failure
 mode this package is designed around) — are meshed **chunked and stitched**
-rather than materialized whole.
+rather than materialized whole. The chunks leave no seam: each block is meshed with a
+one-voxel **halo** of its neighbours (one more per smoothing pass) and keeps only the
+triangles whose marching-cubes cell lies in its own voxels, so a body's fragments are an
+exact partition of its whole-volume mesh and share their face vertices bitwise. Assembly
+merges those vertices; nothing is moved or guessed. Fragments are stored as `.ngmesh`
+(lossless) for that reason — Draco quantizes positions per fragment and would pull the
+two copies of a seam vertex apart.
+
+Each block's mesh is Laplacian-smoothed (`--smoothing`, default 2 passes; the halo makes
+it seamless) before it is decimated. After assembly a body is **cleaned up**: closed
+surfaces facing inward — unlabelled nuclei and organelles inside a soma — are dropped,
+and so are disconnected components smaller than `--dust-area` (default 5e4 nm², about
+three 32 nm voxels across; the body's largest component is never dropped). Neither can
+remove a neurite. What was dropped is written per body to `<work-dir>/mesh_cleanup.jsonl`,
+dust with its centroid, so a threshold can be checked against synapse positions; the
+run summary totals it. `--keep-cavities` and `--dust-area 0` turn the two off; both are
+stage-2 settings, so changing them needs the `assemble` phase redone (`--no-resume`).
 
 ## Environment
 
@@ -177,7 +193,10 @@ revisited, so a body added to the allowlist afterwards would get nothing; the ru
 refuses instead. Mesh or skeletonize new bodies with a new `--work-dir`. Blocks are
 recorded by index, so a resume also refuses a different `--block` or scale, whose block
 (0, 0, 0) is a different region, and different `--smoothing`, whose finished blocks were
-meshed without it; change any of them in a new `--work-dir`, or with `--no-resume`.
+meshed without it; change any of them in a new `--work-dir`, or with `--no-resume`. A
+fragment store written **before meshing read a halo** (fragments capped at the block
+faces, stored as `.drc`) cannot be mixed with new fragments: redo stage 1 for it with
+`--no-resume` or a new `--work-dir`.
 
 `--dry-run` reports the plan (scales, voxel sizes, block counts per stage)
 without touching anything — worth running before any large job.
