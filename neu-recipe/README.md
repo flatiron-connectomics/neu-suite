@@ -14,7 +14,8 @@ environment's exact packages.
 neu-recipe run release.toml --dry-run      # resolve and print; run nothing
 neu-recipe run release.toml                # run every step
 neu-recipe run release.toml --from mesh    # resume at a step
-neu-recipe run release.toml --only skel    # one step
+neu-recipe run release.toml --steps skel   # one step
+neu-recipe run release.toml --steps mesh,skel   # some steps, in file order
 neu-recipe status release.toml             # the latest run, safe to repeat while it runs
 neu-recipe library --check                 # list the volume library, probing each location
 ```

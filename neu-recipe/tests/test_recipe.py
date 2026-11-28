@@ -131,6 +131,18 @@ def test_from_and_only_select_steps(tmp_path):
         select(steps, only="z")
 
 
+def test_several_steps_run_in_file_order(tmp_path):
+    steps = resolve(tmp_path, "".join(f'[[step]]\nname = "{n}"\nrun = "t"\n'
+                                      for n in "abcd"))["steps"]
+    assert [s["name"] for s in select(steps, only="c,a")] == ["a", "c"]
+    assert [s["name"] for s in select(steps, only=["d", "b, a"])] == ["a", "b", "d"]
+    assert [s["name"] for s in select(steps, only="b,b")] == ["b"]
+    with pytest.raises(RecipeError, match="no step 'y', 'z'"):
+        select(steps, only="a,y,z")
+    with pytest.raises(RecipeError, match="names no step"):
+        select(steps, only=" , ")
+
+
 def test_a_dvid_branch_is_flagged_and_a_node_is_not(tmp_path):
     steps = resolve(tmp_path, '''
 [[step]]

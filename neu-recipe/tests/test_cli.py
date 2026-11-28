@@ -67,3 +67,20 @@ def test_library_check_exits_non_zero_on_a_miss(library_dir, monkeypatch, capsys
 def test_an_unknown_specimen_is_an_error(library_dir):
     with pytest.raises(SystemExit, match="no volumes for specimen"):
         main(["library", "fish", "--library", str(library_dir)])
+
+
+def test_steps_and_only_are_one_option_taking_lists():
+    parse = build_parser().parse_args
+    assert parse(["run", "r.toml", "--steps", "mesh,skel"]).only == ["mesh,skel"]
+    assert parse(["run", "r.toml", "--only", "mesh", "--steps", "skel"]).only == ["mesh", "skel"]
+    with pytest.raises(SystemExit):
+        parse(["run", "r.toml", "--steps", "mesh", "--from", "skel"])
+
+
+def test_a_dry_run_with_steps_prints_only_those(tmp_path, capsys):
+    recipe = tmp_path / "r.toml"
+    recipe.write_text("".join(f'[[step]]\nname = "{n}"\nrun = "echo {n}"\n' for n in "abc"))
+    assert main(["run", str(recipe), "--dry-run", "--steps", "c,a"]) == 0
+    out = capsys.readouterr().out
+    assert "] a\n" in out and "] c\n" in out and "] b\n" not in out
+    assert "dry run: 2 step(s)" in out

@@ -16,7 +16,8 @@ every run leaves a record beside the recipe (runs/<recipe>_<time>/).
     neu-recipe run recipe.toml --dry-run      # resolve and print; run nothing
     neu-recipe run recipe.toml                # run every step
     neu-recipe run recipe.toml --from mesh    # resume at a step
-    neu-recipe run recipe.toml --only skel    # one step
+    neu-recipe run recipe.toml --steps skel   # one step
+    neu-recipe run recipe.toml --steps mesh,skel   # some steps, in file order
     neu-recipe status recipe.toml             # the latest run
     neu-recipe library --check                # list the volumes, probing each
 """
@@ -41,7 +42,11 @@ def build_parser() -> argparse.ArgumentParser:
     which = r.add_mutually_exclusive_group()
     which.add_argument("--from", dest="start", metavar="STEP",
                        help="start at this step and run the rest")
-    which.add_argument("--only", metavar="STEP", help="run just this step")
+    which.add_argument("--steps", "--only", dest="only", metavar="STEP[,STEP...]",
+                       action="append",
+                       help="run just these steps, comma-separated or repeated; they run "
+                            "in file order whatever order they are named in (--only is "
+                            "the same option)")
     r.add_argument("--log-flush", type=float, default=0.0, metavar="SECONDS",
                    help="write step logs every SECONDS instead of line by line: for logs "
                         "on a shared filesystem that another machine reads while the run "

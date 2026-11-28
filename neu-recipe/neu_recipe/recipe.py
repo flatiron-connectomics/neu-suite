@@ -154,13 +154,33 @@ def load(path: Path | str, *, library: Path | str | None = None,
             "library": library_dir}
 
 
-def select(steps: list[dict], *, start: str | None = None, only: str | None = None):
+def parse_steps(value: str | list[str] | tuple[str, ...] | None) -> list[str] | None:
+    """Step names from ``"a,b"``, ``"a"`` or a list of either; ``None`` stays ``None``."""
+    if value is None:
+        return None
+    parts = [value] if isinstance(value, str) else list(value)
+    names = [n.strip() for p in parts for n in p.split(",") if n.strip()]
+    if not names:
+        raise RecipeError("--steps names no step")
+    return names
+
+
+def select(steps: list[dict], *, start: str | None = None,
+           only: str | list[str] | tuple[str, ...] | None = None):
+    """The steps to run: all, from ``start`` on, or just ``only``.
+
+    ``only`` is one name, a comma-separated string or a list of names. The chosen steps
+    run in **file order** whatever order they are named in, since a later step may read
+    what an earlier one wrote; naming one twice runs it once.
+    """
     names = [s["name"] for s in steps]
-    for wanted in (start, only):
-        if wanted is not None and wanted not in names:
-            raise RecipeError(f"no step {wanted!r}; steps are {', '.join(names)}")
-    if only is not None:
-        return [s for s in steps if s["name"] == only]
+    wanted = parse_steps(only) or []
+    unknown = [w for w in ([start] if start is not None else []) + wanted if w not in names]
+    if unknown:
+        raise RecipeError(f"no step {', '.join(map(repr, unknown))}; "
+                          f"steps are {', '.join(names)}")
+    if wanted:
+        return [s for s in steps if s["name"] in set(wanted)]
     if start is not None:
         return steps[names.index(start):]
     return steps
