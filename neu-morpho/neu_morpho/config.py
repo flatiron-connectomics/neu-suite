@@ -25,8 +25,9 @@ class MeshConfig:
     # Laplacian passes per block, before decimation. Each pass needs one more voxel of
     # halo (halo_voxels) for the fragments to still meet exactly. Plain Laplacian
     # smoothing shrinks: measured on a 3-voxel-wide tube, 2 passes take 3% off the radius,
-    # 5 passes 24%; a 9-voxel tube loses 2% at 5 passes.
-    smoothing_iterations: int = 2
+    # 5 passes 24%; a 9-voxel tube loses 2% at 5 passes. Off by default, like the cleanup
+    # below: a run's choices belong in its recorded command, not in library defaults.
+    smoothing_iterations: int = 0
 
     # Multi-resolution output.
     num_lods: int = 3
@@ -49,9 +50,9 @@ class MeshConfig:
     # orientation faces inward — an unlabelled nucleus or organelle inside a soma — which
     # cannot touch a neurite or a disconnected fragment. dust_area_nm2 drops any other
     # component (never the largest) below that area; 5e4 nm² is a ~125 nm blob, three
-    # 32 nm voxels across, below any bouton. 0 disables.
-    drop_cavities: bool = True
-    dust_area_nm2: float = 5e4
+    # 32 nm voxels across, below any bouton. Both off by default (0 disables dust).
+    drop_cavities: bool = False
+    dust_area_nm2: float = 0.0
 
     def halo_voxels(self) -> int:
         """Voxels of neighbouring blocks each block is meshed with (``halo.halo_region``):

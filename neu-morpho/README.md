@@ -26,15 +26,17 @@ merges those vertices; nothing is moved or guessed. Fragments are stored as `.ng
 (lossless) for that reason — Draco quantizes positions per fragment and would pull the
 two copies of a seam vertex apart.
 
-Each block's mesh is Laplacian-smoothed (`--smoothing`, default 2 passes; the halo makes
-it seamless) before it is decimated. After assembly a body is **cleaned up**: closed
-surfaces facing inward — unlabelled nuclei and organelles inside a soma — are dropped,
-and so are disconnected components smaller than `--dust-area` (default 5e4 nm², about
-three 32 nm voxels across; the body's largest component is never dropped). Neither can
-remove a neurite. What was dropped is written per body to `<work-dir>/mesh_cleanup.jsonl`,
-dust with its centroid, so a threshold can be checked against synapse positions; the
-run summary totals it. `--keep-cavities` and `--dust-area 0` turn the two off; both are
-stage-2 settings, so changing them needs the `assemble` phase redone (`--no-resume`).
+Three optional steps, all off unless the command asks, so a run's choices are in its
+recorded command rather than in defaults: `--smoothing N` Laplacian-smooths each block's
+mesh before decimation (seamless, thanks to the halo; 2 passes shrink a 3-voxel-wide
+tube's radius by 3%). After assembly, `--drop-cavities` removes closed surfaces facing
+inward — unlabelled nuclei and organelles inside a soma — and `--dust-area NM2` removes
+disconnected components smaller than that (5e4 nm² is about three 32 nm voxels across;
+the body's largest component is never dropped). Neither can remove a neurite. What was
+dropped is written per body to `<work-dir>/mesh_cleanup.jsonl`, dust with its centroid, so
+a threshold can be checked against synapse positions; the run summary totals it. The two
+cleanups are stage-2 settings, so changing them needs the `assemble` phase redone
+(`--no-resume`).
 
 ## Environment
 

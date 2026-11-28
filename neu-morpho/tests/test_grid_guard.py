@@ -78,7 +78,7 @@ def test_meshing_resumed_on_another_block_shape_is_refused(tmp_path):
                                    **common))
     pipeline.run(pipeline.plan(src, str(tmp_path / "out" / "seg"), block=(64, 64, 64),
                                resume=False, **common))
-    with pytest.raises(GridChanged, match="changes smoothing 2 -> 3"):
+    with pytest.raises(GridChanged, match="changes smoothing 0 -> 3"):
         pipeline.run(pipeline.plan(src, str(tmp_path / "out" / "seg"), block=(64, 64, 64),
                                    mesh_smoothing=3, **common))
 

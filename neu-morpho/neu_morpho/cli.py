@@ -141,19 +141,19 @@ def _add_run_args(p) -> None:
 
     p.add_argument("--index-scale", type=int, default=2, help="scale to scan for bboxes")
     p.add_argument("--mesh-scale", type=int, default=2)
-    p.add_argument("--smoothing", type=int, default=2, metavar="N",
+    p.add_argument("--smoothing", type=int, default=0, metavar="N",
                    help="Laplacian smoothing passes on each block's mesh before it is "
-                        "decimated; each pass shrinks a surface slightly (2 passes: 3%% "
-                        "of the radius of a 3-voxel-wide tube) and widens the halo each "
-                        "block is read with by one voxel (default 2; 0 for none)")
-    p.add_argument("--dust-area", type=float, default=5e4, metavar="NM2",
+                        "decimated; seamless across blocks. Each pass shrinks a surface "
+                        "slightly (2 passes: 3%% of the radius of a 3-voxel-wide tube) and "
+                        "widens the halo each block is read with by one voxel (default 0)")
+    p.add_argument("--dust-area", type=float, default=0.0, metavar="NM2",
                    help="drop a body's disconnected mesh components smaller than this "
-                        "area, never its largest (default 5e4 nm², a ~125 nm blob; 0 keeps "
-                        "all). What was dropped, with centroids, goes to "
+                        "area, never its largest (default 0, keep all; 5e4 nm² is a ~125 nm "
+                        "blob). What was dropped, with centroids, goes to "
                         "<work-dir>/mesh_cleanup.jsonl")
-    p.add_argument("--keep-cavities", action="store_true",
-                   help="keep the closed inward-facing surfaces inside a body (unlabelled "
-                        "nuclei, organelles); by default they are dropped")
+    p.add_argument("--drop-cavities", action="store_true",
+                   help="drop the closed inward-facing surfaces inside a body (unlabelled "
+                        "nuclei, organelles)")
     p.add_argument("--block", default="256,256,256", help="block shape (z,y,x) voxels")
 
     p.add_argument("--min-voxels", type=int, default=0,
@@ -727,7 +727,7 @@ def _main(args) -> int:
             metrics_db=not args.no_metrics_db, seg_encoding=args.seg_encoding,
             max_consecutive_failures=args.max_consecutive_failures,
             resume=not args.no_resume, mesh_smoothing=args.smoothing,
-            mesh_dust_area_nm2=args.dust_area, mesh_drop_cavities=not args.keep_cavities)
+            mesh_dust_area_nm2=args.dust_area, mesh_drop_cavities=args.drop_cavities)
     except ValueError as e:
         raise SystemExit(str(e)) from None
     if args.dry_run:

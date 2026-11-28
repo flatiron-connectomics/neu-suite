@@ -41,7 +41,7 @@ def test_a_cavity_is_dropped_and_the_outer_surface_kept():
     assert count_components(m) == 2
     area_before = surface_area_nm2(m)
     stats = {}
-    out = clean_mesh(m, MeshConfig(dust_area_nm2=0), stats=stats)
+    out = clean_mesh(m, MeshConfig(drop_cavities=True), stats=stats)
     assert count_components(out) == 1
     assert stats["n_cavities"] == 1 and stats["n_dust"] == 0
     assert 0 < stats["cavity_area_nm2"] < area_before / 3
@@ -75,7 +75,7 @@ def test_the_largest_component_is_never_dropped_and_off_keeps_everything():
     vol = (_ball((40, 40, 40), (20, 20, 20), 12) & ~_ball((40, 40, 40), (20, 20, 20), 5))
     m = _mesh(vol.astype(np.uint64) * 3)
     stats = {}
-    out = clean_mesh(m, MeshConfig(dust_area_nm2=0, drop_cavities=False), stats=stats)
+    out = clean_mesh(m, MeshConfig(), stats=stats)             # the defaults: nothing dropped
     assert count_components(out) == 2 and stats["n_components"] == 2
 
 

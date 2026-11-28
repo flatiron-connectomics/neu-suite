@@ -93,9 +93,9 @@ class Plan:
     max_consecutive_failures: int
     resume: bool
     extra: dict                             #: recorded in run_plan.json as-is
-    mesh_smoothing: int = 2                 #: Laplacian passes per mesh block
-    mesh_dust_area_nm2: float = 5e4         #: stage-2 dust threshold (0 = keep all)
-    mesh_drop_cavities: bool = True         #: stage-2: drop enclosed inward-facing shells
+    mesh_smoothing: int = 0                 #: Laplacian passes per mesh block
+    mesh_dust_area_nm2: float = 0.0         #: stage-2 dust threshold (0 = keep all)
+    mesh_drop_cavities: bool = False        #: stage-2: drop enclosed inward-facing shells
 
     @property
     def db_path(self) -> str | None:
@@ -144,8 +144,8 @@ def plan(src: str, dst: str, *, work_dir: str | None = None,
          limit_bodies: int | None = None, metrics_db: bool = True,
          seg_encoding: str = "compressed_segmentation",
          max_consecutive_failures: int = 10, resume: bool = True,
-         mesh_smoothing: int = 2, mesh_dust_area_nm2: float = 5e4,
-         mesh_drop_cavities: bool = True,
+         mesh_smoothing: int = 0, mesh_dust_area_nm2: float = 0.0,
+         mesh_drop_cavities: bool = False,
          extra: Mapping[str, Any] | None = None) -> Plan:
     """Resolve and check a run against ``src``'s pyramid; logs the plan. Writes nothing.
 
@@ -159,7 +159,8 @@ def plan(src: str, dst: str, *, work_dir: str | None = None,
     in ``run_plan.json``. ``mesh_smoothing`` is Laplacian passes on each block's mesh
     before decimation (each pass widens the halo the block is read with by one voxel).
     ``mesh_dust_area_nm2`` and ``mesh_drop_cavities`` are the assembled body's cleanup
-    (``mesh.clean_mesh``; ``MeshConfig`` explains the defaults).
+    (``mesh.clean_mesh``). All three are off by default; a run that wants them says so
+    in its command, which the run record keeps.
 
     Raises ``ValueError`` for an argument the source or the other arguments rule out.
     """
