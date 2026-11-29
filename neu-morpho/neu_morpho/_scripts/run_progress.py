@@ -46,6 +46,7 @@ STAGE_GROUPS = {
     "seg":  [("seg-*", "block", "seg", None)],
     "mesh": [("chunk", "block", "mesh", None), ("assemble", "body", None, "chunked")],
     "skel": [("skel-chunk", "block", "skel", None),
+             ("skel-star0", "star", None, None), ("skel-star1", "star", None, None),
              ("skel-fuse", "body", None, "skel_chunked")],
 }
 # Statuses that mean the task is finished and will not be retried. "failed" is
