@@ -58,13 +58,15 @@ DONE = ("written", "empty", "dust", "skipped")
 RATE_WINDOW_MIN = 10.0
 
 
-def _read_manifest(path: str) -> tuple[Counter, dict]:
-    """``(group, status) -> count``, and ``group -> [time]`` for finished tasks whose
-    record carries one. Tolerates a torn final line from a hard crash."""
+def _read_manifest(path: str) -> tuple[Counter, dict, dict]:
+    """``(group, status) -> count``, ``group -> [time]`` for finished tasks whose record
+    carries one, and ``group -> total`` from the meta lines that record one. Tolerates a
+    torn final line from a hard crash."""
     counts: Counter = Counter()
     times: dict = {}
+    totals: dict = {}
     if not os.path.exists(path):
-        return counts, times
+        return counts, times, totals
     with open(path) as f:
         for line in f:
             line = line.strip()
@@ -75,12 +77,15 @@ def _read_manifest(path: str) -> tuple[Counter, dict]:
             except json.JSONDecodeError:
                 continue
             if "status" not in rec:
-                continue          # a manifest meta line, not a task
+                total = (rec.get("meta") or {}).get("total")
+                if total is not None:   # a meta line: the group's task count
+                    totals[str(rec.get("group", rec.get("level")))] = int(total)
+                continue
             group = rec.get("group", rec.get("level"))
             counts[(group, rec["status"])] += 1
             if rec["status"] in DONE and "t" in rec:
                 times.setdefault(group, []).append(rec["t"])
-    return counts, times
+    return counts, times, totals
 
 
 def _match(counts: Counter, group_pattern: str) -> Counter:
@@ -171,15 +176,17 @@ def _human(n: float) -> str:
     return f"{n:.1f}EB"
 
 
-def _snapshot(work: str) -> tuple[dict[str, Counter], dict[str, dict]]:
-    """Per stage, its manifest's status counts and finish times."""
+def _snapshot(work: str) -> tuple[dict[str, Counter], dict[str, dict], dict[str, dict]]:
+    """Per stage, its manifest's status counts, finish times and recorded group totals."""
     read = {stage: _read_manifest(os.path.join(work, f"progress.{stage}.jsonl"))
             for stage in STAGE_GROUPS}
-    return ({s: c for s, (c, _) in read.items()}, {s: t for s, (_, t) in read.items()})
+    return ({s: r[0] for s, r in read.items()}, {s: r[1] for s, r in read.items()},
+            {s: r[2] for s, r in read.items()})
 
 
 def _report(work: str, plan: dict, snap: dict[str, Counter],
-            times: dict[str, dict] | None = None) -> dict[str, int]:
+            times: dict[str, dict] | None = None,
+            totals: dict[str, dict] | None = None) -> dict[str, int]:
     planned = run_records.planned_blocks(plan)
     seg_scales = run_records.seg_scales(plan)
     seg_total = sum(s["blocks"] for s in seg_scales)
@@ -187,6 +194,7 @@ def _report(work: str, plan: dict, snap: dict[str, Counter],
 
     for stage, groups in STAGE_GROUPS.items():
         counts = snap[stage]
+        recorded = (totals or {}).get(stage, {})
         if not counts:
             continue
         print(f"\n{stage}")
@@ -199,11 +207,13 @@ def _report(work: str, plan: dict, snap: dict[str, Counter],
 
         for group_pattern, unit, plan_key, store in groups:
             g = _match(counts, group_pattern)
-            if not g:
-                continue
+            if not g and group_pattern not in recorded:
+                continue          # not dispatched yet (a recorded total means it has been)
             done = sum(n for s, n in g.items() if s in DONE)
             failed = g.get("failed", 0)
             total = (seg_total if stage == "seg" else planned.get(plan_key)) if plan_key else None
+            if total is None:
+                total = recorded.get(group_pattern)
             if total is None and store and s1_complete:
                 total = _store_bodies(os.path.join(work, store))
             label = f"{group_pattern:11s} {unit:5s}"
@@ -257,10 +267,10 @@ def main(argv=None) -> int:
         print(f"{work}\n  (no run_plan.json — absolute counts only; it is written "
               f"by the driver at startup, so a run from before this existed has none)")
 
-    snap, times = _snapshot(work)
+    snap, times, totals = _snapshot(work)
     if not any(snap.values()):
         print("\nno manifests yet — the first stage has not recorded anything")
-    done_before = _report(work, plan, snap, times)
+    done_before = _report(work, plan, snap, times, totals)
 
     frags = _fragment_stores(work)
     if frags:
@@ -297,8 +307,8 @@ def main(argv=None) -> int:
     if args.sample:
         print(f"\nsampling for {args.sample}s to estimate a rate ...")
         time.sleep(args.sample)
-        after, after_times = _snapshot(work)
-        done_after = _report(work, plan, after, after_times)
+        after, after_times, after_totals = _snapshot(work)
+        done_after = _report(work, plan, after, after_times, after_totals)
         print("\nrate")
         for key, before in done_before.items():
             delta = done_after.get(key, before) - before

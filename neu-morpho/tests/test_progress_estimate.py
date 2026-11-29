@@ -48,3 +48,24 @@ def test_progress_prints_the_estimate_for_a_group_in_flight(tmp_path, capsys):
     assert main([str(tmp_path), "--failures", "0"]) == 0
     out = capsys.readouterr().out
     assert "40/    100" in out and "/min over the last 4 min: ~6 min left" in out
+
+
+def test_a_group_with_a_recorded_total_shows_from_dispatch(tmp_path, capsys):
+    # neu-skel's star passes have no plan entry: their totals come from manifest meta lines
+    now = time.time()
+    (tmp_path / "run_plan.json").write_text(json.dumps(
+        {"dst": "seg", "stages": {"skel": {"run": {"id": "r"}, "scale": 1,
+                                           "planned_blocks": 2}}}))
+    with open(tmp_path / "progress.skel.jsonl", "w") as f:
+        for i in range(2):
+            f.write(json.dumps({"group": "skel-chunk", "key": [i, 0, 0],
+                                "status": "written", "t": now - 600}) + "\n")
+        f.write(json.dumps({"group": "skel-star0", "meta": {"total": 40}}) + "\n")
+        for i in range(10):
+            f.write(json.dumps({"group": "skel-star0", "key": [i, 0, 0],
+                                "status": "written", "t": now - 6 * i}) + "\n")
+        f.write(json.dumps({"group": "skel-star1", "meta": {"total": 30}}) + "\n")
+    assert main([str(tmp_path), "--failures", "0"]) == 0
+    out = capsys.readouterr().out
+    assert "skel-star0  star       10/     40" in out and "25.0%" in out
+    assert "skel-star1  star        0/     30" in out
