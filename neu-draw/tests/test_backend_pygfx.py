@@ -150,6 +150,41 @@ def test_a_scene_renders_to_pixels(has_gpu):
         view.close()
 
 
+def _cube(half, name):
+    """A closed cube centred on the origin, zyx."""
+    corners = np.array([[z, y, x] for z in (-half, half) for y in (-half, half)
+                        for x in (-half, half)], float)
+    faces = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1],
+                      [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
+    return Mesh(corners, faces, name=name)
+
+
+def _centre_rgb(view):
+    image = view.snapshot().astype(int)
+    h, w = image.shape[:2]
+    return image[h // 2 - 2:h // 2 + 3, w // 2 - 2:w // 2 + 3, :3].reshape(-1, 3).mean(0)
+
+
+def test_what_is_inside_a_translucent_mesh_shows_through(has_gpu):
+    """The cell is added first, as body_render_tools does, so it is drawn first; a depth
+    write from its translucent surface would hide the organelle inside it."""
+    scene = (Scene().add_mesh(_cube(100.0, "cell"), color="white", alpha=0.3)
+             .add_mesh(_cube(30.0, "organelle"), color="red"))
+    view = backend.show(scene, size=(120, 120), canvas="offscreen", pixel_ratio=1.0,
+                        legend=False, toolbar=False)
+    try:
+        r, g, _ = _centre_rgb(view)
+        assert r > g + 30, (r, g)                        # red through the white shell
+        view.set_alpha(1.0, names=["cell"])              # an opaque cell hides it
+        r, g, _ = _centre_rgb(view)
+        assert abs(r - g) < 30, (r, g)
+        view.set_alpha(0.3, names=["cell"])              # and translucent again shows it
+        r, g, _ = _centre_rgb(view)
+        assert r > g + 30, (r, g)
+    finally:
+        view.close()
+
+
 def test_snapshots_are_supersampled_by_default(has_gpu):
     """pygfx renders at >=2x and downsamples, so a snapshot is larger than the logical size."""
     view = backend.show(build_scene(meshes=[_mesh()]), size=(100, 80),

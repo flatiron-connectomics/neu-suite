@@ -117,10 +117,22 @@ def display_color(drawable: Any, override: Optional[tuple] = None) -> tuple:
     return (r, g, b, a * float(drawable.alpha))
 
 
+def alpha_mode(drawable: Any) -> str:
+    """``"blend"`` for a translucent mesh, else pygfx's ``"auto"``.
+
+    ``"auto"`` blends but still writes depth, so a translucent surface drawn before what
+    lies inside or behind it hides it completely. ``"blend"`` writes no depth and is drawn
+    after everything opaque, so organelles and synapse points inside a cell show through.
+    Lines and points keep ``"auto"``, which handles their antialiased edges.
+    """
+    if isinstance(drawable, MeshDrawable) and display_color(drawable)[3] < 1.0:
+        return "blend"
+    return "auto"
+
+
 def _material_kwargs(drawable: Any) -> dict:
-    """Colour for a new material. ``alpha_mode`` is left at pygfx's ``auto``: it picks
-    depth-write behaviour from the alpha, which is right for translucent surfaces."""
-    return {"color": display_color(drawable)}
+    """Colour and alpha mode for a new material."""
+    return {"color": display_color(drawable), "alpha_mode": alpha_mode(drawable)}
 
 
 class View:
@@ -255,6 +267,8 @@ class View:
         """
         for drawable, obj in zip(self.scene_data.drawables, self.group.children):
             obj.material.color = display_color(drawable)
+            if obj.material.alpha_mode != (mode := alpha_mode(drawable)):
+                obj.material.alpha_mode = mode       # an opacity slider crossing 1
             obj.visible = bool(drawable.visible)
         self._looks_at = self._looks()
 
