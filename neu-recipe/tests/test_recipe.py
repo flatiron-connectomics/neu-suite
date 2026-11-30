@@ -131,6 +131,20 @@ def test_from_and_only_select_steps(tmp_path):
         select(steps, only="z")
 
 
+def test_to_stops_after_a_step_and_with_from_gives_a_range(tmp_path):
+    steps = resolve(tmp_path, "".join(f'[[step]]\nname = "{n}"\nrun = "t"\n'
+                                      for n in "abcd"))["steps"]
+    assert [s["name"] for s in select(steps, stop="b")] == ["a", "b"]
+    assert [s["name"] for s in select(steps, start="b", stop="c")] == ["b", "c"]
+    assert [s["name"] for s in select(steps, start="c", stop="c")] == ["c"]
+    with pytest.raises(RecipeError, match="comes before"):
+        select(steps, start="c", stop="b")
+    with pytest.raises(RecipeError, match="no step 'z'"):
+        select(steps, stop="z")
+    with pytest.raises(RecipeError, match="cannot be combined"):
+        select(steps, only="a", stop="b")
+
+
 def test_several_steps_run_in_file_order(tmp_path):
     steps = resolve(tmp_path, "".join(f'[[step]]\nname = "{n}"\nrun = "t"\n'
                                       for n in "abcd"))["steps"]

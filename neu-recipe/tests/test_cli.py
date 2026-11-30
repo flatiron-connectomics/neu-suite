@@ -77,6 +77,16 @@ def test_steps_and_only_are_one_option_taking_lists():
         parse(["run", "r.toml", "--steps", "mesh", "--from", "skel"])
 
 
+def test_a_dry_run_from_one_step_to_another_prints_that_range(tmp_path, capsys):
+    recipe = tmp_path / "r.toml"
+    recipe.write_text("".join(f'[[step]]\nname = "{n}"\nrun = "echo {n}"\n' for n in "abcd"))
+    assert main(["run", str(recipe), "--dry-run", "--from", "b", "--to", "c"]) == 0
+    out = capsys.readouterr().out
+    assert "] b\n" in out and "] c\n" in out and "] a\n" not in out and "] d\n" not in out
+    with pytest.raises(SystemExit, match="cannot be combined"):
+        main(["run", str(recipe), "--dry-run", "--steps", "a", "--to", "c"])
+
+
 def test_a_dry_run_with_steps_prints_only_those(tmp_path, capsys):
     recipe = tmp_path / "r.toml"
     recipe.write_text("".join(f'[[step]]\nname = "{n}"\nrun = "echo {n}"\n' for n in "abc"))

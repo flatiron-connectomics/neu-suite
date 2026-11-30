@@ -16,6 +16,7 @@ every run leaves a record beside the recipe (runs/<recipe>_<time>/).
     neu-recipe run recipe.toml --dry-run      # resolve and print; run nothing
     neu-recipe run recipe.toml                # run every step
     neu-recipe run recipe.toml --from mesh    # resume at a step
+    neu-recipe run recipe.toml --to skel      # stop after a step (--from a --to b: a range)
     neu-recipe run recipe.toml --steps skel   # one step
     neu-recipe run recipe.toml --steps mesh,skel   # some steps, in file order
     neu-recipe status recipe.toml             # the latest run
@@ -41,7 +42,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="resolve and print the commands; run and write nothing")
     which = r.add_mutually_exclusive_group()
     which.add_argument("--from", dest="start", metavar="STEP",
-                       help="start at this step and run the rest")
+                       help="start at this step and run the rest (or through --to)")
+    r.add_argument("--to", dest="stop", metavar="STEP",
+                   help="stop after this step, which runs; with --from, the steps from one "
+                        "through the other")
     which.add_argument("--steps", "--only", dest="only", metavar="STEP[,STEP...]",
                        action="append",
                        help="run just these steps, comma-separated or repeated; they run "
@@ -97,7 +101,7 @@ def _run(args, argv) -> int:
     recipe = args.recipe.resolve()
     try:
         resolved = load(recipe, library=args.library)
-        steps = select(resolved["steps"], start=args.start, only=args.only)
+        steps = select(resolved["steps"], start=args.start, stop=args.stop, only=args.only)
     except (RecipeError, OSError) as e:
         raise SystemExit(f"{args.recipe}: {e}") from None
 

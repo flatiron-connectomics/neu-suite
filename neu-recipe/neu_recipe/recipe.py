@@ -165,25 +165,31 @@ def parse_steps(value: str | list[str] | tuple[str, ...] | None) -> list[str] | 
     return names
 
 
-def select(steps: list[dict], *, start: str | None = None,
+def select(steps: list[dict], *, start: str | None = None, stop: str | None = None,
            only: str | list[str] | tuple[str, ...] | None = None):
-    """The steps to run: all, from ``start`` on, or just ``only``.
+    """The steps to run: all, ``start`` through ``stop`` (either end open), or just ``only``.
 
-    ``only`` is one name, a comma-separated string or a list of names. The chosen steps
-    run in **file order** whatever order they are named in, since a later step may read
-    what an earlier one wrote; naming one twice runs it once.
+    ``start`` and ``stop`` are both included. ``only`` is one name, a comma-separated
+    string or a list of names, and cannot be combined with either. The chosen steps run in
+    **file order** whatever order they are named in, since a later step may read what an
+    earlier one wrote; naming one twice runs it once.
     """
     names = [s["name"] for s in steps]
     wanted = parse_steps(only) or []
-    unknown = [w for w in ([start] if start is not None else []) + wanted if w not in names]
+    if wanted and (start is not None or stop is not None):
+        raise RecipeError("--steps cannot be combined with --from or --to")
+    bounds = [b for b in (start, stop) if b is not None]
+    unknown = [w for w in bounds + wanted if w not in names]
     if unknown:
         raise RecipeError(f"no step {', '.join(map(repr, unknown))}; "
                           f"steps are {', '.join(names)}")
     if wanted:
         return [s for s in steps if s["name"] in set(wanted)]
-    if start is not None:
-        return steps[names.index(start):]
-    return steps
+    first = names.index(start) if start is not None else 0
+    last = names.index(stop) if stop is not None else len(steps) - 1
+    if first > last:
+        raise RecipeError(f"--to {stop!r} comes before --from {start!r}")
+    return steps[first:last + 1]
 
 
 def warnings(steps: list[dict]) -> list[str]:
