@@ -559,7 +559,30 @@ def rename_layers(layers: Sequence[dict], renames: Mapping[str, str]) -> list[st
     return [f"renamed layer {old!r} to {new!r}" for old, new in renames.items()]
 
 
+def place_by_order(layers: list[dict], layer: dict, order: Sequence[str]) -> None:
+    """Insert ``layer`` into ``layers`` (in place) where ``order`` puts it: after the nearest
+    layer ``order`` lists before it that ``layers`` has, else before the nearest one it lists
+    after it, else at the end."""
+    names = [lyr.get("name") for lyr in layers]
+    name = layer.get("name")
+    if name not in order:
+        layers.append(layer)
+        return
+    at = list(order).index(name)
+    for before in reversed(order[:at]):
+        if before in names:
+            layers.insert(names.index(before) + 1, layer)
+            return
+    for after in order[at + 1:]:
+        if after in names:
+            layers.insert(names.index(after), layer)
+            return
+    layers.append(layer)
+
+
 def merge_into(base: Mapping[str, Any], layers: Sequence[dict], *,
+               order: Sequence[str] | None = None,
+               replace: bool = False,
                layout: str | None = None,
                position_zyx: Sequence[float] | None = None,
                cross_section_scale: float | None = None,
@@ -569,20 +592,35 @@ def merge_into(base: Mapping[str, Any], layers: Sequence[dict], *,
                show_axis_lines: bool | None = None,
                projection_orientation: Sequence[float] | None = None
                ) -> tuple[dict, list[str]]:
-    """``base`` with ``layers`` appended. Returns the state and any notes worth printing.
+    """``base`` with ``layers`` added. Returns the state and any notes worth printing.
 
-    - Layers carrying ``segmentColors`` go last (:func:`colored_last`).
+    - Added layers go at the end, or with ``order`` (layer names) where it puts them among
+      the base's layers (:func:`place_by_order`). Layers carrying ``segmentColors`` go last
+      (:func:`colored_last`).
     - The base's ``dimensions``, position and zooms are kept unless overridden here, so
       adding a layer does not move the view.
     - Layer names stay unique: neuroglancer keys layers by name, so a clashing incoming
-      layer is renamed with a ``-2`` suffix, and the rename is reported.
+      layer is renamed with a ``-2`` suffix, and the rename is reported. With ``replace``
+      it takes the base layer's place instead, so adding the same layer again updates it.
     """
     state = json.loads(json.dumps(dict(base)))      # deep copy; never mutate the caller's
     existing = list(state.get("layers") or [])
     added = [dict(layer) for layer in layers]
-    notes = unique_names(existing, added)
+    notes: list[str] = []
+    if replace:
+        index = {lyr.get("name"): i for i, lyr in enumerate(existing) if isinstance(lyr, dict)}
+        for layer in [a for a in added if a.get("name") in index]:
+            existing[index[layer["name"]]] = layer
+            added.remove(layer)
+            notes.append(f"replaced layer {layer['name']!r}, in its place")
+    notes += unique_names(existing, added)
+    for layer in added:
+        if order:
+            place_by_order(existing, layer, order)
+        else:
+            existing.append(layer)
 
-    state["layers"] = colored_last(existing + added)
+    state["layers"] = colored_last(existing)
     if not state.get("dimensions"):
         notes.append("the state being added to declares no `dimensions`, so the layers' own "
                      "coordinates may not line up")

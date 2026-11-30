@@ -419,7 +419,8 @@ def _emit(args, layers: list[dict], *, voxel=None, units=None, frame=None,
             _deliver(args.out, text)
             return 0
         if into:
-            state, notes = merge_into(base, layers, **shaping)
+            state, notes = merge_into(base, layers, order=getattr(args, "config_order", None),
+                                      replace=getattr(args, "replace", False), **shaping)
             print(f"added {len(layers)} layer(s) to {len(base.get('layers') or [])} "
                   f"already in {into if '#!' not in into else 'the given URL'}"
                   + ("" if layers else " — changing its layers"
@@ -586,6 +587,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="the name the viewer shows for a layer, which is otherwise the last "
                         "component of its path (repeatable). Applied last, so the other "
                         "flags and the config still name the layer by its path")
+    q.add_argument("--replace", action="store_true",
+                   help="with --into: an added layer named like one of the state's replaces "
+                        "it, in its place, rather than going in beside it renamed '-2'; so "
+                        "adding a layer again updates it")
     q.add_argument("--config", default=None, metavar="TOML",
                    help="site display defaults: volume bounds, annotation shader controls, "
                         "the view (position, zooms, layer order, axis lines), and per-layer "
@@ -1026,18 +1031,27 @@ def cmd_gen(args) -> int:
                                   "format": "annotations"}
         for path in args.layer or []:
             layers.extend(load_layer(path))
-        # Final names now, so every flag below names a layer as the viewer will show it.
-        config_notes = unique_names(existing, layers)
+        # Final names now, so every flag below names a layer as the viewer will show it. A
+        # layer --replace will put in place of the state's own keeps its name.
+        incoming = {lyr.get("name") for lyr in layers}
+        clashing = [lyr for lyr in existing
+                    if not (args.replace and lyr.get("name") in incoming)]
+        config_notes = unique_names(clashing, layers)
         # The config is defaults for the layers added here; a saved state's own layers and
-        # view are left as they are.
+        # view are left as they are, though a link may name one of its layers.
         config_notes += _config.apply({**site, "view": {}} if base else site, layers,
-                                      kept=[lyr.get("name") for lyr in existing])
+                                      kept=[lyr.get("name") for lyr in existing],
+                                      context=existing)
     except (SourceProblem, ShaderProblem, StateProblem, ValueError,
             json.JSONDecodeError) as e:
         raise SystemExit(str(e)) from None
     if site["view"].get("order") and not base:
         layers, notes = ordered(layers, site["view"]["order"])
         config_notes += notes
+    # With --into the order places the added layers among the state's, whose layers carry
+    # the names the config gave them
+    args.config_order = ([(site["layers"].get(n) or {}).get("name", n) for n in site["view"]["order"]]
+                         if base and site["view"].get("order") else None)
     targets = [*existing, *layers]
     _seg_display(args, targets)
     new = {lyr["name"] for lyr in layers}

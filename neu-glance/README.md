@@ -113,7 +113,8 @@ instead of stdout (repeatable; `--out -` is stdout as well).
 `--into` merges the new layers into an **existing** state, given as a URL or a JSON file. The
 state's own `dimensions`, position and zoom are kept, so adding a layer does not move your
 view, and a layer whose name is already taken is renamed and reported rather than silently
-shadowing the one already there.
+shadowing the one already there. With `--replace` it takes that layer's place instead, so a
+step that adds a layer to a saved state can be rerun to update it.
 
 The layer flags (`--color-by`, `--color`, `--silhouette`, `--opacity-2d`, `--opacity-3d`,
 `--no-pick`, `--hide`, `--select`) reach the state's own layers too, named as the viewer shows
@@ -127,7 +128,9 @@ neu-glance gen --into s3://my-bucket/states/v1.json --color-by seg=group \
 
 `--color-by` reads the layer's segment properties from its source. A `--config` applies only
 to the layers the call adds: its `[layer.NAME]` sections and `[view]` leave a saved state's
-layers and view as they are, and say so.
+layers and view as they are, and say so. Two parts reach the saved state's layers anyway: a
+`link` may name one of them, and `order` puts each added layer after the nearest layer it
+lists earlier that the state has.
 
 With nothing to add, `gen --into` re-emits the state. For a state file on `s3://` or `gs://`
 the link then **names the file** (`<viewer>/#!s3://bucket/states/v1.json`) and the viewer

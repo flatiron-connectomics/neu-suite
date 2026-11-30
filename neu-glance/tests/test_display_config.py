@@ -403,6 +403,65 @@ def test_the_config_orders_the_layers_it_names_and_the_rest_follow(tmp_path, cap
     assert "order names 'gone'" in captured.err
 
 
+ORDER_TOML = """
+[view]
+order = ["em", "s", "n", "x"]
+[layer.em]
+name = "EM"
+[layer.s]
+link = "n"
+archive = true
+hide = true
+"""
+
+
+def _base_state(tmp_path, capsys):
+    """A saved state of em (shown as EM), n and x, written with the config above."""
+    em = _volume(tmp_path, "em")
+    n = _volume(tmp_path, "n", kind="segmentation", dtype="uint64")
+    x = _volume(tmp_path, "x", kind="segmentation", dtype="uint64")
+    cfg = tmp_path / "ngl.toml"
+    cfg.write_text(ORDER_TOML)
+    out = tmp_path / "base.json"
+    assert cli.cmd_gen(cli._parse_args(["gen", "--image", em, "--seg", n, "--seg", x,
+                                        "--config", str(cfg), "--format", "state",
+                                        "--out", str(out)])) == 0
+    capsys.readouterr()
+    return out, cfg
+
+
+def _add_into(tmp_path, capsys, base, cfg, *extra):
+    s = _volume(tmp_path, "s", kind="segmentation", dtype="uint64")
+    out = tmp_path / "added.json"
+    assert cli.cmd_gen(cli._parse_args(["gen", "--into", str(base), "--seg", s,
+                                        "--config", str(cfg), "--format", "state",
+                                        "--out", str(out), *extra])) == 0
+    capsys.readouterr()
+    return json.loads(out.read_text())
+
+
+def test_a_layer_added_into_a_state_links_to_and_sits_among_its_layers(tmp_path, capsys):
+    base, cfg = _base_state(tmp_path, capsys)
+    state = _add_into(tmp_path, capsys, base, cfg)
+    # placed after EM (the order's 'em', renamed by the config), not appended
+    assert [lyr["name"] for lyr in state["layers"]] == ["EM", "s", "n", "x"]
+    s = next(lyr for lyr in state["layers"] if lyr["name"] == "s")
+    assert s["linkedSegmentationGroup"] == "n"               # a layer of the --into state
+    assert s["archived"] is True and s["visible"] is False
+
+
+def test_replace_updates_a_layer_added_before_rather_than_adding_it_again(tmp_path, capsys):
+    base, cfg = _base_state(tmp_path, capsys)
+    once = _add_into(tmp_path, capsys, base, cfg)
+    (tmp_path / "base.json").write_text(json.dumps(once))
+    twice = _add_into(tmp_path, capsys, base, cfg, "--replace")
+    assert [lyr["name"] for lyr in twice["layers"]] == ["EM", "s", "n", "x"]
+    s = next(lyr for lyr in twice["layers"] if lyr["name"] == "s")
+    assert s["linkedSegmentationGroup"] == "n" and s["archived"] is True
+    again = _add_into(tmp_path, capsys, base, cfg)      # without it: a second layer, renamed,
+    assert [lyr["name"] for lyr in again["layers"]] == ["EM", "s", "n", "x", "s-2"]  # unordered
+
+
 @pytest.mark.parametrize("doc, message", [
     ({"view": {"axis_lines": "no"}}, "true or false"),
     ({"view": {"order": "em"}}, "list of layer names"),

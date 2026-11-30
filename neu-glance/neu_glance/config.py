@@ -247,16 +247,18 @@ def shader_control_names(shader: str) -> set[str]:
 
 
 def apply(config: Mapping[str, Any], layers: list[dict], *,
-          kept: Sequence[str] = ()) -> list[str]:
+          kept: Sequence[str] = (), context: Sequence[dict] = ()) -> list[str]:
     """Apply ``[annotations]`` and ``[layer.*]`` display settings in place. Returns notes.
 
     ``hide``, ``all_segments``, ``color_by`` and ``name`` are not applied here: the caller
     merges them with its flags, ``color_by`` reads the layer's segment properties, and
     ``name`` comes last. ``kept`` names
     layers of a state being added to, which a section naming them leaves as they are.
+    ``context`` is that state's layers, which a ``link`` may name as well as ``layers``.
     """
     notes: list[str] = []
     by_name = {lyr["name"]: lyr for lyr in layers}
+    linkable = {**{lyr.get("name"): lyr for lyr in context if isinstance(lyr, dict)}, **by_name}
     untouched = []
 
     controls = config.get("shader_controls") or {}
@@ -295,7 +297,7 @@ def apply(config: Mapping[str, Any], layers: list[dict], *,
                 _set_subsource(layer, key, display.pop(key), name)
         target = display.get("linkedSegmentationGroup")
         if target is not None:
-            other = by_name.get(target)
+            other = linkable.get(target)
             if other is None:
                 notes.append(f"config [layer.{name}] link: no layer {target!r} in this state, "
                              f"so it is not linked")
