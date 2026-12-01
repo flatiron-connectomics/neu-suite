@@ -28,7 +28,7 @@ Standard library only. `library --check` needs neu-vol (`pip install 'neu-recipe
 ```toml
 [recipe]                    # optional; paths are relative to this file
 cwd = ".."                  # where steps run (default: this file's directory)
-library = "../library"      # the volume library (default: $NEU_RECIPE_LIBRARY)
+library = "../library"      # the volume library (default: see "The volume library")
 
 [volumes]                   # names from the library
 image = "fly-a/em"
@@ -107,11 +107,15 @@ A library is a directory of TOML files, one per specimen:
 
 ```toml
 # library/fly-a.toml
+[volume."fly-a/dvid-v2"]
+kind = "segmentation"
+location = "dvid://dvid.example.org/0123456789abcdef0123456789abcdef/labels"
+
 [volume."fly-a/seg-v2"]
 kind = "segmentation"
 location = "s3://my-bucket/fly-a/seg-v2"
 description = "proofread segmentation, second release"
-export_uuid = "0123456789abcdef0123456789abcdef"
+export_of = "fly-a/dvid-v2"
 
 [volume."fly-a/em"]
 kind = "image"
@@ -119,14 +123,19 @@ location = "s3://my-bucket/fly-a/em"
 ```
 
 `kind` and `location` are required. Any other field is carried through, which is how a
-recipe reaches it (`dvid://host/{seg.export_uuid}/labels`). Every load checks that each
-name starts with its file's specimen, that names are unique, and that no two names share
-a location, since two names for one volume is how two analyses silently disagree about
+recipe reaches it (`{seg.description}`). A volume exported from a DVID node names the
+node's entry with `export_of`, and loading adds `export_uuid` and `export_node`
+(`dvid://dvid.example.org/0123…`), so `{seg.export_node}/synapses` reaches the node it
+came from; every DVID entry likewise gains its `dvid_node`. A node's uuid is written once, in its own entry: a hand-written `export_uuid`
+is refused, as is an `export_of` naming a branch. Every load also checks that each name
+starts with its file's specimen, that names are unique, and that no two names share a
+location, since two names for one volume is how two analyses silently disagree about
 which one they read.
 
 A library holds data locations, so it usually lives in a private repository beside the
-recipes. A recipe names it with `[recipe] library`; scripts and notebooks use
-`$NEU_RECIPE_LIBRARY`, or pass the directory:
+recipes. A recipe names it with `[recipe] library`. Otherwise it is `$NEU_RECIPE_LIBRARY`,
+or else the nearest `configs/library` in the working directory or a parent, so scripts
+and notebooks anywhere in the tree find it. Or pass the directory:
 
 ```python
 from neu_recipe import library

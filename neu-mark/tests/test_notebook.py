@@ -118,25 +118,49 @@ def test_the_kind_selects_which_validation_applies(dvid_server):
         nb.source(URL, kind="sideways")
 
 
-def test_a_config_reference_resolves(dvid_server, tmp_path, monkeypatch):
-    from neu_mark import config
-
-    path = tmp_path / "c.toml"
-    path.write_text('[dvid]\nserver = "dvid.example.org"\n'
-                    'uuid = "93fdbc:main"\n\n[instances]\nsyn = "synapses"\n')
-    monkeypatch.setenv(config.ENV_VAR, str(path))
-    assert nb.source("@syn")["instance"] == "synapses"
+LIBRARY = ('[volume."fly/dvid-main"]\nkind = "segmentation"\n'
+           'location = "dvid://dvid.example.org/93fdbc:main/labels"\n'
+           '[volume."fly/seg"]\nkind = "segmentation"\nlocation = "s3://my-bucket/seg"\n')
 
 
-def test_a_bare_name_without_a_config_says_what_to_do(monkeypatch, tmp_path):
-    from neu_mark import config
+def _library(tmp_path, text=LIBRARY):
+    d = tmp_path / "configs" / "library"
+    d.mkdir(parents=True)
+    (d / "fly.toml").write_text(text)
+    return d
 
-    monkeypatch.delenv(config.ENV_VAR, raising=False)
-    # No config anywhere above a fresh tmp dir, so the upward walk finds nothing.
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(config, "find", lambda start=None: None)
-    with pytest.raises(ValueError, match="no config was found to build one from"):
-        nb.source("synapses")
+
+def test_a_library_name_reads_the_instance_each_function_wants(dvid_server, tmp_path,
+                                                              monkeypatch):
+    monkeypatch.delenv("NEU_RECIPE_LIBRARY", raising=False)
+    _library(tmp_path)
+    monkeypatch.chdir(tmp_path)             # found by the upward search
+    assert nb.source("fly/dvid-main")["instance"] == "synapses"
+    assert nb.source("fly/dvid-main", kind="bodies")["instance"] == "labels_annotations"
+    assert nb.source("fly/dvid-main", kind="counts")["instance"] == "synapses_labelsz"
+    assert nb.body_annotations("fly/dvid-main", [1, 2])["body"].tolist() == [1, 2]
+
+
+def test_an_entry_can_name_an_instance_the_convention_misses(tmp_path):
+    from neu_mark.locate import dvid_url
+
+    lib = _library(tmp_path, LIBRARY.replace(
+        'labels"\n', 'labels"\ndvid_instances = { synapses = "syn2" }\n', 1))
+    assert dvid_url("fly/dvid-main", "synapses", library=lib).endswith("/syn2")
+    assert dvid_url("fly/dvid-main", "node", library=lib) == (
+        "dvid://dvid.example.org/93fdbc:main")
+
+
+def test_an_export_reads_its_node_and_a_non_dvid_volume_is_refused(tmp_path):
+    from neu_mark.locate import dvid_url
+
+    text = LIBRARY.replace('93fdbc:main/labels"', '846e3a/labels"') + 'export_of = "fly/dvid-main"\n'
+    lib = _library(tmp_path, text)
+    assert dvid_url("fly/seg", "annotations", library=lib) == (
+        "dvid://dvid.example.org/846e3a/labels_annotations")
+    lib2 = _library(tmp_path / "b")
+    with pytest.raises(ValueError, match="not a DVID volume"):
+        dvid_url("fly/seg", "synapses", library=lib2)
 
 
 # --------------------------------------------------------------------------- #

@@ -14,8 +14,8 @@ notes/
 # than none. What is still true lives in the READMEs, the docs site and CLAUDE.md.
 archive/
 
-# neu-mark site defaults (neu_mark.config), found by walking up from the working
-# directory. Personal, and it carries a server name and a branch ref.
+# neu-mark's retired site config (the volume library replaced it): still ignored, since an
+# old copy carries a server name and a node.
 neu-mark.toml
 
 # Dataset content and run artefacts, which are large and belong on bulk storage, not in

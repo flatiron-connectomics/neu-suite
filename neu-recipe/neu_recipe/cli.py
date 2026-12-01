@@ -26,7 +26,9 @@ every run leaves a record beside the recipe (runs/<recipe>_<time>/).
 
 def _library_arg(p: argparse.ArgumentParser, what: str) -> None:
     p.add_argument("--library", type=Path, metavar="DIR",
-                   help=f"the volume library directory {what} (default: $NEU_RECIPE_LIBRARY)")
+                   help=f"the volume library directory {what} (default: "
+                        f"$NEU_RECIPE_LIBRARY, else the nearest configs/library in the "
+                        f"working directory or a parent)")
 
 
 def build_parser() -> argparse.ArgumentParser:

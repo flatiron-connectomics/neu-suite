@@ -21,9 +21,11 @@ _SRC_HELP = (
     "dvid+https://HOST/... for TLS. UUID may be a node uuid (93fdbc, abbreviated is "
     "fine) or a repo:branch ref (93fdbc:main), meaning HEAD of that branch. INSTANCE is "
     "the data instance name. A ':' in the server or the uuid adds no segment — this "
-    "splits on '/' alone. Alternatively '@name' looks the instance up in your config "
-    "(neu_mark.config), and the resolved URL is printed so the command still says "
-    "what it read. "
+    "splits on '/' alone. Or the NAME of a DVID volume in the volume library (an entry "
+    "at dvid://SERVER/UUID/LABELS, or one exported from it), which gives the instance "
+    "this option reads by FlyEM's naming ('synapses', 'LABELS_annotations', "
+    "'synapses_labelsz'); the resolved URL is printed. The library is $NEU_RECIPE_LIBRARY, "
+    "else the nearest configs/library in the working directory or a parent. "
 )
 
 
@@ -101,8 +103,8 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--rois", metavar="LIST", default=None,
                    help="label each synapse with the neuropil it falls in, adding a `roi` "
                         "column to the points table. A comma-separated list of DVID roi "
-                        "instance names, a path to a file with one per line, '@name' for "
-                        "a set from your config, or SPEC.toml:LAYER for the ROIs of a "
+                        "instance names, a path to a file with one per line, or "
+                        "SPEC.toml:LAYER for the ROIs of a "
                         "roi-layers layer. There is deliberately NO default: the "
                         "combined ROI volume is built by overwriting, so 'all of them' "
                         "would attribute a point to whichever containing ROI came last.")
@@ -114,7 +116,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "dataset has subtracted variants (INP(-ATL)(L), PENP(-AMMC)) "
                         "for that.")
     q.add_argument("--roi-source", metavar="URL", default=None,
-                   help="the DVID node to read --rois from, as dvid://SERVER/UUID (default: "
+                   help="the DVID node to read --rois from, as dvid://SERVER/UUID or a "
+                        "library name (default: "
                         "--src's node). For ROIs redrawn on a later node: the points and "
                         "their body ids still come from --src.")
     q.set_defaults(func=cmd_points)
@@ -201,8 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "e.g. --exclude glia for a list to skeletonize. Needs --rules and "
                         "--annotations.")
     q.add_argument("--rules", metavar="MODULE",
-                   help="for --named / --exclude / --criteria: a rules module, or @name "
-                        "from [rule_sets].")
+                   help="for --named / --exclude / --criteria: a rules module.")
     q.add_argument("--annotations", metavar="URL",
                    help="for --named / --exclude / --criteria: the body annotation keyvalue "
                         "instance, on the same node as --src (e.g. "
@@ -273,8 +275,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="a roi-layers spec, with --synapses: adds `synapse_neuropils_top`, "
                         "the same shares grouped by the spec's top-level neuropils.")
     q.add_argument("--rules", metavar="PATH", default=None,
-                   help="a Python module of @rule functions, or @name for one configured "
-                        "under [rule_sets]: its RULES, or every @rule at module level in "
+                   help="a Python module of @rule functions: its RULES, or every @rule at "
+                        "module level in "
                         "declaration order, which is also the order the viewer lists the "
                         "facets in. Its LABEL names the label field.")
     q.add_argument("--label", metavar="FIELD", default=None,
@@ -391,9 +393,9 @@ def build_parser() -> argparse.ArgumentParser:
                     "run `neu-morpho run --stages index,mesh` on each.",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     q.add_argument("--src", required=True, metavar="URL",
-                   help="the DVID node, as dvid://SERVER/UUID: ROIs are a node's roi "
-                        "instances, so no instance is named. UUID may be a branch ref, "
-                        "resolved once and recorded.")
+                   help="the DVID node, as dvid://SERVER/UUID or a volume-library name: "
+                        "ROIs are a node's roi instances, so no instance is named. UUID "
+                        "may be a branch ref, resolved once and recorded.")
     q.add_argument("--spec", required=True, metavar="TOML",
                    help="the layer spec (see neu_mark.roi_layers).")
     q.add_argument("--like", required=True, metavar="VOLUME",
@@ -424,10 +426,11 @@ def build_parser() -> argparse.ArgumentParser:
                     "change.",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     q.add_argument("--src", required=True, metavar="URL",
-                   help="the DVID node, as dvid://SERVER/UUID. UUID may be a branch ref, "
-                        "resolved once and recorded.")
+                   help="the DVID node, as dvid://SERVER/UUID or a volume-library name. "
+                        "UUID may be a branch ref, resolved once and recorded.")
     q.add_argument("--compare", metavar="URL", default=None,
-                   help="another node, e.g. the one a spec was written against: report each "
+                   help="another node (URL or library name), e.g. the one a spec was "
+                        "written against: report each "
                         "ROI whose blocks changed, and any added or removed.")
     q.add_argument("--spec", metavar="TOML", default=None,
                    help="a roi-layers spec to check against this node: unplaced ROIs, parts "
@@ -487,37 +490,32 @@ def _parse_args(argv=None):
     return build_parser().parse_args(argv)
 
 
-def _resolve_src(value: str) -> str:
-    """An ``@name`` config reference as a URL; anything else unchanged."""
-    from . import config as _config
+def _resolve_src(value: str | None, what: str, flag: str = "--src") -> str | None:
+    """A DVID URL, or a volume-library name resolved to the instance (or node) ``what``
+    (:mod:`neu_mark.locate`), printing what a name resolved to."""
+    from .locate import dvid_url
 
-    if isinstance(value, str) and value.startswith(_config.REFERENCE_PREFIX):
-        resolved = _config.load().resolve(value)
-        print(f"{value}  ->  {resolved}")
-        return resolved
-    return value
+    if value is None:
+        return None
+    try:
+        resolved = dvid_url(value, what)
+    except ValueError as e:
+        raise SystemExit(f"{flag} {value!r}: {e}") from None
+    if resolved != value:
+        print(f"{flag} {value}  ->  {resolved}")
+    return resolved
 
 
-def _src_spec(src: str) -> dict[str, Any]:
-    """Resolve ``--src`` to a spec, expanding an ``@name`` config reference.
-
-    A resolved reference is printed, so the command's output shows what the config turned
-    it into.
-    """
+def _src_spec(src: str, what: str, flag: str = "--src") -> dict[str, Any]:
+    """``--src`` (or ``flag``) as a DVID spec: a dvid:// URL or a library name."""
     from neu_vol.dvid import is_url, parse_url
 
-    from . import config as _config
-
-    if isinstance(src, str) and src.startswith(_config.REFERENCE_PREFIX):
-        resolved = _config.load().resolve(src)
-        print(f"--src {src}  ->  {resolved}")
-        src = resolved
-
+    src = _resolve_src(src, what, flag)
     if not is_url(src):
         raise SystemExit(
-            f"--src {src!r} is not a DVID URL. This command reads annotations from DVID, "
-            f"which is addressed as dvid://server/uuid/instance. A leading "
-            f"{_config.REFERENCE_PREFIX!r} looks the name up in your config instead.")
+            f"{flag} {src!r} is not a DVID URL. This command reads annotations from DVID, "
+            f"which is addressed as dvid://server/uuid/instance, or by a volume-library "
+            f"name.")
     return {"backend": "dvid", **parse_url(src)}
 
 
@@ -561,7 +559,7 @@ def _meshed_bodies(volume: str) -> list[int]:
 
 
 def _roi_list(value: str | None) -> list[str] | None:
-    """``--rois`` as a name list: a comma list, a file of names, or an ``@name`` config set."""
+    """``--rois`` as a name list: a comma list, a file of names, or SPEC.toml:LAYER."""
     import os
 
     if not value:
@@ -575,31 +573,11 @@ def _roi_list(value: str | None) -> list[str] | None:
         resolved = roi_layers.layer_rois(roi_layers.load_spec(spec_path), layer)
         print(f"--rois {value}  ->  {len(resolved)} ROIs")
         return resolved
-    if not value.startswith("@") and os.path.exists(value):
+    if os.path.exists(value):
         with open(value) as fh:
             return [line.split("#", 1)[0].strip() for line in fh
                     if line.split("#", 1)[0].strip()]
-    resolved = _nb.roi_set(value)
-    if value.startswith("@"):
-        print(f"--rois {value}  ->  {len(resolved)} ROIs")
-    return resolved
-
-
-def _rules_path(value: str | None) -> str | None:
-    """``--rules`` as a path: a filename, or an ``@name`` from ``[rule_sets]``.
-
-    Prints what an ``@name`` resolved to.
-    """
-    from . import config as _config
-
-    if not value:
-        return None
-    if not value.startswith(_config.REFERENCE_PREFIX):
-        return value
-    cfg = _config.load()
-    resolved = cfg.rule_set(value[len(_config.REFERENCE_PREFIX):])
-    print(f"--rules {value}  ->  {resolved}")
-    return resolved
+    return _nb.roi_set(value)
 
 
 def _report_rois(stats: dict | None) -> None:
@@ -650,7 +628,7 @@ def cmd_points(args) -> int:
         raise SystemExit("--bodies is required, or pass --all to fetch the whole instance.")
 
     # Resolve the node first: the destination name and every request derive from it.
-    source = dvid.open_points_source(_src_spec(args.src),
+    source = dvid.open_points_source(_src_spec(args.src, "synapses"),
                                     prefer_locked=bool(args.dvid_locked))
     out = _expand_out(args.out, source)
     roi_source = None
@@ -660,7 +638,7 @@ def cmd_points(args) -> int:
         if not args.rois:
             raise SystemExit("--roi-source says where --rois are read; pass --rois too.")
         try:
-            roi_source, _ = open_node(_resolve_src(args.roi_source),
+            roi_source, _ = open_node(_resolve_src(args.roi_source, "node", "--roi-source"),
                                       prefer_locked=bool(args.dvid_locked))
         except ValueError as e:
             raise SystemExit(f"--roi-source: {e}") from None
@@ -695,7 +673,7 @@ def cmd_bodies(args) -> int:
         raise SystemExit(
             "--bodies is required, or pass --all to read the whole instance.")
 
-    source = dvid.open_bodies_source(_src_spec(args.src),
+    source = dvid.open_bodies_source(_src_spec(args.src, "annotations"),
                                     prefer_locked=bool(args.dvid_locked))
     out = _expand_out(args.out, source)
     ids = None if everything else _load_bodies(args)
@@ -731,15 +709,15 @@ def cmd_select_bodies(args) -> int:
     if args.labelmap and not reads_records:
         raise SystemExit("--labelmap gives the rules a voxels field: it needs --named or "
                          "--exclude")
-    source = dvid.open_counts_source(_src_spec(args.src),
+    source = dvid.open_counts_source(_src_spec(args.src, "counts"),
                                     prefer_locked=bool(args.dvid_locked))
     annotations = labelmap = None
     if reads_records:
-        annotations = dvid.open_bodies_source(_src_spec(args.annotations),
-                                             prefer_locked=bool(args.dvid_locked))
+        annotations = dvid.open_bodies_source(
+            _src_spec(args.annotations, "annotations", "--annotations"),
+            prefer_locked=bool(args.dvid_locked))
     if args.labelmap:
-        from neu_vol.dvid import parse_url
-        labelmap = {"backend": "dvid", **parse_url(_resolve_src(args.labelmap))}
+        labelmap = _src_spec(args.labelmap, "labels", "--labelmap")
         labelmap["uuid"] = annotations["uuid"]           # the SAME node, always
     out = _expand_out(args.out, source)
     try:
@@ -747,7 +725,7 @@ def cmd_select_bodies(args) -> int:
             source, out, min_synapses=args.min_synapses, min_pre=args.min_pre,
             min_post=args.min_post, limit=args.limit, min_pairs=args.min_pairs,
             connections=args.connections, named=args.named,
-            rules_path=_rules_path(args.rules), annotations_source=annotations,
+            rules_path=args.rules, annotations_source=annotations,
             exclude=args.exclude or (), labelmap_source=labelmap)
     except (ValueError, KeyError) as e:
         raise SystemExit(str(e).strip('"')) from None
@@ -798,19 +776,19 @@ def _select_by_criteria(args) -> int:
         criteria = _criteria.load(args.criteria, args.criteria_list)
     except (ValueError, FileNotFoundError) as e:
         raise SystemExit(str(e)) from None
-    source = dvid.open_counts_source(_src_spec(args.src),
+    source = dvid.open_counts_source(_src_spec(args.src, "counts"),
                                     prefer_locked=bool(args.dvid_locked))
-    annotations = dvid.open_bodies_source(_src_spec(args.annotations),
-                                         prefer_locked=bool(args.dvid_locked))
+    annotations = dvid.open_bodies_source(
+        _src_spec(args.annotations, "annotations", "--annotations"),
+        prefer_locked=bool(args.dvid_locked))
     labelmap = None
     if args.labelmap:
-        from neu_vol.dvid import parse_url
-        labelmap = {"backend": "dvid", **parse_url(_resolve_src(args.labelmap))}
+        labelmap = _src_spec(args.labelmap, "labels", "--labelmap")
         labelmap["uuid"] = annotations["uuid"]           # the SAME node, always
     out = _expand_out(args.out, source)
     try:
         result = ops.write_criteria_bodies(
-            source, out, criteria=criteria, rules_path=_rules_path(args.rules),
+            source, out, criteria=criteria, rules_path=args.rules,
             annotations_source=annotations, connections=args.connections,
             labelmap_source=labelmap, sizes_cache=args.sizes_cache)
     except (ValueError, KeyError) as e:
@@ -841,15 +819,14 @@ def cmd_segment_properties(args) -> int:
 
     if args.table:
         io.split_table_path(args.table)
-    bodies_src = dvid.open_bodies_source(_src_spec(args.src),
+    bodies_src = dvid.open_bodies_source(_src_spec(args.src, "annotations"),
                                         prefer_locked=bool(args.dvid_locked))
-    counts_src = (dvid.open_counts_source(_src_spec(args.counts),
+    counts_src = (dvid.open_counts_source(_src_spec(args.counts, "counts", "--counts"),
                                          prefer_locked=bool(args.dvid_locked))
                   if args.counts else None)
     labelmap_src = None
     if args.labelmap:
-        from neu_vol.dvid import parse_url
-        labelmap_src = {"backend": "dvid", **parse_url(_resolve_src(args.labelmap))}
+        labelmap_src = _src_spec(args.labelmap, "labels", "--labelmap")
         labelmap_src["uuid"] = bodies_src["uuid"]      # the SAME node, always
 
     dst = _expand_out(args.dst, bodies_src)
@@ -857,7 +834,7 @@ def cmd_segment_properties(args) -> int:
 
     result = ops.segment_properties(
         bodies_src, dst, ids, counts_source=counts_src, labelmap_source=labelmap_src,
-        synapses=args.synapses, roi_spec=args.roi_spec, rules_path=_rules_path(args.rules),
+        synapses=args.synapses, roi_spec=args.roi_spec, rules_path=args.rules,
         label=args.label, drop=args.drop or (), max_tags=args.max_tags,
         link=bool(args.link), table=args.table, dry_run=bool(args.dry_run))
 
@@ -917,7 +894,7 @@ def cmd_annotation_source(args) -> int:
         if not args.bodies:
             raise SystemExit("--src needs --bodies: DVID cannot cheaply enumerate the "
                              "bodies worth asking about.")
-        source = dvid.open_points_source(_src_spec(args.src),
+        source = dvid.open_points_source(_src_spec(args.src, "synapses"),
                                         prefer_locked=bool(args.dvid_locked))
         dst = _expand_out(args.dst, source)
         kwargs.update(source=source, bodies=_load_bodies(args))
@@ -979,7 +956,7 @@ def cmd_info(args) -> int:
     from neu_vol.dvid import (instance_info, instance_type, node_summary,
                                      synced_instances)
 
-    src = _src_spec(args.src)
+    src = _src_spec(args.src, "synapses")
     info = instance_info(src)
     kind = instance_type(info)
     synced = synced_instances(info)
@@ -1008,8 +985,8 @@ def cmd_roi_layers(args) -> int:
     from . import roi_layers
 
     layers = [s.strip() for s in args.layers.split(",") if s.strip()] if args.layers else None
-    record = roi_layers.build(args.src, args.spec, args.like, args.dst, layers=layers,
-                              overwrite=args.overwrite, dry_run=args.dry_run,
+    record = roi_layers.build(_resolve_src(args.src, "node"), args.spec, args.like, args.dst,
+                              layers=layers, overwrite=args.overwrite, dry_run=args.dry_run,
                               prefer_locked=args.dvid_locked)
     grid = record["grid"]
     print(f"node {record['source']['uuid']}: {grid['shape']} blocks of "
@@ -1027,8 +1004,9 @@ def cmd_roi_survey(args) -> int:
 
     kw = {k: v for k, v in (("contained", args.contained),
                             ("max_overlap", args.max_overlap)) if v is not None}
-    record = roi_survey.run(args.src, like=args.like, spec=args.spec,
-                            compare_to=args.compare, prefer_locked=args.dvid_locked, **kw)
+    record = roi_survey.run(_resolve_src(args.src, "node"), like=args.like, spec=args.spec,
+                            compare_to=_resolve_src(args.compare, "node", "--compare"),
+                            prefer_locked=args.dvid_locked, **kw)
     print(roi_survey.format_report(record))
     if args.out:
         import json

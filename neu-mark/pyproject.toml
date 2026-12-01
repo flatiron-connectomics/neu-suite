@@ -19,6 +19,7 @@ dependencies = [
                            # output because csv cannot hold a uint64 body id (see io.py)
     "scipy",               # roi-layers: distance transform for overlaps, closing
     "neu-vol",     # location/kvstore writes, DVID node resolution, provenance
+    "neu-recipe",  # volume-library names as DVID sources (neu_mark.locate); stdlib only
 ]
 # NOT declared, and cannot be:
 #   neuclease — every DVID read here goes through it. Its own dependencies include

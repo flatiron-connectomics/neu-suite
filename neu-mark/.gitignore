@@ -17,9 +17,6 @@ dist/
 # at any depth.
 /configs/
 
-# Config override for neu_mark.config, carrying a server address and a branch ref.
-neu-mark.toml
-
 # Rules modules encode one dataset's label vocabulary, not the package's.
 /rules/
 *_rules.py

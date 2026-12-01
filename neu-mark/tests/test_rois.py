@@ -220,30 +220,6 @@ def test_cli_takes_a_roi_file(tmp_path, dvid_server, capsys):
     assert "of 2 ROIs" in capsys.readouterr().out
 
 
-def test_cli_resolves_a_config_roi_set(tmp_path, dvid_server, capsys, monkeypatch):
-    from neu_mark import config
-    from neu_mark.cli import main
-
-    cfg = tmp_path / "c.toml"
-    cfg.write_text('[dvid]\nserver = "s"\nuuid = "u"\n\n'
-                   '[roi_sets]\noptic = ["ME(L)", "LO(L)"]\n')
-    monkeypatch.setenv(config.ENV_VAR, str(cfg))
-    main(["points", "--src", URL, "--out", str(tmp_path / "o"), "--bodies", "1,2",
-          "--rois", "@optic"])
-    printed = capsys.readouterr().out
-    assert "--rois @optic  ->  2 ROIs" in printed
-
-
-def test_an_unknown_config_roi_set_lists_the_known_ones(tmp_path, monkeypatch):
-    from neu_mark import config
-
-    cfg = tmp_path / "c.toml"
-    cfg.write_text('[roi_sets]\noptic = ["ME(L)"]\n')
-    monkeypatch.setenv(config.ENV_VAR, str(cfg))
-    with pytest.raises(ValueError, match="Configured sets: optic"):
-        nb.roi_set("@nope")
-
-
 def test_a_comma_list_and_a_python_list_are_equivalent():
     assert nb.roi_set("ME(L), LO(L)") == ["ME(L)", "LO(L)"]
     assert nb.roi_set(["ME(L)", "LO(L)"]) == ["ME(L)", "LO(L)"]

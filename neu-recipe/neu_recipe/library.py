@@ -20,13 +20,30 @@ is larger), ``voxel_size_nm``, ``provenance``, ``status`` (``current`` | ``super
 and ``superseded_by``. Anything else is carried through untouched, and a recipe can use
 it as ``{seg.<field>}``.
 
+A volume exported from a DVID node names that node's entry, rather than copying its uuid::
+
+    [volume."fly-a/dvid-v2"]
+    kind = "segmentation"
+    location = "dvid://dvid.example.org/0123456789abcdef0123456789abcdef/labels"
+
+    [volume."fly-a/seg-v2"]
+    ...
+    export_of = "fly-a/dvid-v2"
+
+so each node's uuid is written once. Loading adds ``dvid_node``
+(``dvid://dvid.example.org/0123…``) to every DVID entry, and ``export_uuid`` (``0123…``) and
+``export_node`` (the node's ``dvid_node``) to an exported one; a hand-written
+``export_uuid`` is refused, since a second copy is what goes stale, and so is an
+``export_of`` naming a branch.
+
 Checked on every load: a name starts with its file's specimen, names are unique, and
 locations are unique after normalizing (a ``precomputed://`` prefix and a trailing slash
 are dropped), since two names for one volume is how two analyses silently disagree about
 which one they read.
 
-The directory is passed explicitly, or comes from ``$NEU_RECIPE_LIBRARY``. A library
-holds data locations, so it usually lives in a private repository beside the recipes.
+The directory is passed explicitly, or comes from ``$NEU_RECIPE_LIBRARY``, or is the first
+``configs/library`` found in the working directory or any parent. A library holds data
+locations, so it usually lives in a private repository beside the recipes.
 """
 
 from __future__ import annotations
@@ -40,6 +57,10 @@ import tomllib
 
 #: The environment variable naming the library directory when none is passed.
 ENV_VAR = "NEU_RECIPE_LIBRARY"
+
+#: Looked for in the working directory and each parent when neither a directory nor
+#: :data:`ENV_VAR` is given.
+SEARCH_PATH = Path("configs") / "library"
 
 KINDS = {"segmentation", "image", "skeletons", "semantic", "instance", "roi", "points",
          "segment_properties"}
@@ -55,13 +76,19 @@ class LibraryError(ValueError):
     pass
 
 
-def default_dir() -> Path:
-    """The library directory named by ``$NEU_RECIPE_LIBRARY``."""
+def default_dir(start: Path | str | None = None) -> Path:
+    """The library directory: ``$NEU_RECIPE_LIBRARY``, else the nearest
+    ``configs/library`` in ``start`` (the working directory) or a parent."""
     value = os.environ.get(ENV_VAR)
-    if not value:
-        raise LibraryError(f"no volume library given: pass its directory, or set "
-                           f"${ENV_VAR}")
-    return Path(value).expanduser()
+    if value:
+        return Path(value).expanduser()
+    here = Path(start or Path.cwd()).expanduser().resolve()
+    for directory in (here, *here.parents):
+        if (directory / SEARCH_PATH).is_dir():
+            return directory / SEARCH_PATH
+    raise LibraryError(f"no volume library given: pass its directory, set ${ENV_VAR}, or "
+                       f"run from inside a tree with a {SEARCH_PATH} directory (none in "
+                       f"{here} or its parents)")
 
 
 def normalize(location: str) -> str:
@@ -101,7 +128,42 @@ def load(directory: Path | str | None = None) -> dict[str, dict]:
                                    f"location ({loc})")
             where[loc] = name
             volumes[name] = {**v, "name": name, "specimen": specimen, "location": loc}
+            if loc.startswith("dvid"):
+                volumes[name]["dvid_node"] = dvid_node(loc)[0]
+    for v in volumes.values():
+        _resolve_export(v, volumes)
     return volumes
+
+
+def dvid_node(location: str) -> tuple[str, str]:
+    """``(node, uuid)`` of a ``dvid://server/uuid/instance`` location:
+    ``("dvid://server/uuid", "uuid")``. Any ``dvid``-prefixed scheme (``dvid+https``)."""
+    scheme, sep, rest = location.partition("://")
+    parts = rest.split("/")
+    if not sep or not scheme.startswith("dvid") or len(parts) != 3 or not all(parts):
+        raise LibraryError(f"{location!r} is not a dvid://server/uuid/instance location")
+    return f"{scheme}://{parts[0]}/{parts[1]}", parts[1]
+
+
+def _resolve_export(v: dict, volumes: dict[str, dict]) -> None:
+    """Fill ``export_uuid`` and ``export_node`` from the node ``export_of`` names."""
+    name = v["name"]
+    if "export_uuid" in v:
+        raise LibraryError(f"{name!r} writes export_uuid itself; name the DVID node's "
+                           f"entry with export_of instead, so the uuid is written once")
+    if "export_of" not in v:
+        return
+    node = volumes.get(v["export_of"])
+    if node is None:
+        raise LibraryError(f"{name!r}: export_of names {v['export_of']!r}, which is not in "
+                           f"the library")
+    try:
+        v["export_node"], v["export_uuid"] = dvid_node(node["location"])
+    except LibraryError as e:
+        raise LibraryError(f"{name!r}: export_of {v['export_of']!r}: {e}") from None
+    if ":" in v["export_uuid"]:
+        raise LibraryError(f"{name!r}: export_of {v['export_of']!r} is a branch "
+                           f"({v['export_uuid']}); an export comes from a fixed node")
 
 
 def get(name: str, volumes: dict[str, dict] | None = None, *,

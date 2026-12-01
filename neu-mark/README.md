@@ -163,8 +163,8 @@ cheap, and it takes `x`/`y`/`z` **columns** — which our tables have by name, s
 flip and no chance of one.
 
 ```bash
-neu-mark points --src @synapses --bodies traced.csv --out syn/ \
-    --rois 'ME(L),ME(R),LO(L),LO(R),AGNG,PGNG,SNP(L),SNP(R)'     # or --rois @neuropils
+neu-mark points --src fly-a/dvid-main --bodies traced.csv --out syn/ \
+    --rois 'ME(L),ME(R),LO(L),LO(R),AGNG,PGNG,SNP(L),SNP(R)'     # or --rois rois.txt
 ```
 
 `--rois SPEC.toml:LAYER` takes the ROIs of a [`roi-layers`](#rois-as-segmentation-layers)
@@ -239,7 +239,7 @@ one.
 ### Every synapse: `points --all`
 
 ```bash
-neu-mark points --src @synapses --all --out syn/ --connections --dvid-locked
+neu-mark points --src fly-a/dvid-main --all --out syn/ --connections --dvid-locked
 ```
 
 `--all` removes the caveat. It fetches the whole instance by region (DVID's `/blocks`, through
@@ -258,7 +258,7 @@ the viewer can hide the synapses between fragments.
 ## Reading the whole instance
 
 ```bash
-neu-mark bodies --src @bodies --all --out 'all_bodies_{uuid:8}/' --dvid-locked
+neu-mark bodies --src fly-a/dvid-main --all --out 'all_bodies_{uuid:8}/' --dvid-locked
 ```
 
 This **never calls `/keys`**, which is unreliable at this size — 58,394 keys took 52 s twice
@@ -280,48 +280,38 @@ The same fetches, returning DataFrames and writing nothing:
 ```python
 from neu_mark import source, select_bodies, points, body_annotations
 
-src = source("@synapses", locked=True)        # node pinned once
-sel = select_bodies("@counts", min_synapses=10, locked=True)   # body, pre, post, syn
-pts, rels = points(src, sel.head(50))          # bodies: frame, Series, list or a path
-ann = body_annotations("@bodies", sel.head(50), locked=True)
+src = source("fly-a/dvid-main", locked=True)    # the synapses, node pinned once
+sel = select_bodies(src, min_synapses=10)        # body, pre, post, syn
+pts, rels = points(src, sel.head(50))            # bodies: frame, Series, list or a path
+ann = body_annotations("fly-a/dvid-main", sel.head(50), locked=True)
 ```
 
 `neu_mark.ops` is the other half — same fetches, but writing tables and a provenance
 record to a destination. Both go through the same functions, so what you see in a notebook
 is what a run would write.
 
-### Site defaults (optional)
+### DVID sources by library name
 
-An uncommitted TOML file supplies the server, uuid and instance names, so `@synapses` stands
-in for a full URL. It is a **URL builder, not a fallback**: nothing consults it implicitly,
-`@name` is required so a saved command visibly depends on it, and both the CLI and the
-library print what a reference resolved to.
+Every `--src` (and `--annotations`, `--counts`, `--labelmap`, `--roi-source`) takes a full
+`dvid://` URL or the name of a DVID volume in the volume library (see neu-recipe's README):
+an entry whose location is `dvid://SERVER/UUID/LABELS`, or one naming such an entry with
+`export_of`. The instance follows from what the option reads, by FlyEM's naming: `synapses`,
+`LABELS_annotations`, `synapses_labelsz`, or `LABELS` itself; an entry's `dvid_instances`
+table overrides any of them. Each node's uuid is thus written once, in the library, and the
+CLI prints what a name resolved to.
 
-It is found as `neu-mark.toml` or `configs/neu-mark.toml` in the working directory **or any
-parent**, so one file at the workspace root serves every repo and every notebook
-subdirectory beneath it — the way `pyproject.toml` is found. `$NEU_MARK_CONFIG` overrides. There is deliberately **no
-machine-wide location**: a hidden `~/.config` file applies to every shell on the host and is
-the kind of invisible state that makes one command behave differently for two people.
+The library is `$NEU_RECIPE_LIBRARY`, else the nearest `configs/library` in the working
+directory or a parent, so notebooks in subdirectories find it.
 
 ```toml
-# neu-mark.toml, at the workspace root
-[dvid]
-server = "dvid.example.org"
-uuid   = "93fdbc:main"
-locked = true
-
-[instances]
-synapses = "synapses"
-bodies   = "labels_annotations"
-counts   = "synapses_labelsz"
-
-[roi_sets]
-neuropils = ["ME(L)", "ME(R)", "LO(L)", "LO(R)", "AGNG", "PGNG"]
+[volume."fly-a/dvid-main"]
+kind = "segmentation"
+location = "dvid://dvid.example.org/93fdbc:main/labels"
 ```
 
 ```console
-$ neu-mark select-bodies --src @counts --min-synapses 400 --out 'sel/{uuid:8}.csv' --dvid-locked
---src @counts  ->  dvid://dvid.example.org/93fdbc:main/synapses_labelsz
+$ neu-mark select-bodies --src fly-a/dvid-main --min-synapses 400 --out 'sel/{uuid:8}.csv' --dvid-locked
+--src fly-a/dvid-main  ->  dvid://dvid.example.org/93fdbc:main/synapses_labelsz
 --out sel/{uuid:8}.csv  ->  sel/821d68d2.csv
 ```
 
@@ -462,7 +452,7 @@ field (or `--label FIELD`); with neither, segments are known by id. `--drop RULE
 the bodies a rule fires on instead of tagging them, using the module's own definition.
 
 ```console
-$ neu-mark segment-properties --src @bodies --dst ./seg --bodies sel/bodies.csv \
+$ neu-mark segment-properties --src fly-a/dvid-main --dst ./seg --bodies sel/bodies.csv \
       --rules wasp_rules.py --dry-run
 segments: 21116   tags: …   of 2111 allowed   document: … KiB
 rules: wasp_rules.py

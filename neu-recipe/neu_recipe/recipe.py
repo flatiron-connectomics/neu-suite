@@ -4,7 +4,7 @@ A recipe is a TOML file with up to four tables::
 
     [recipe]                  # optional; paths relative to this file
     cwd = ".."                # where steps run (default: this file's directory)
-    library = "../library"    # the volume library (default: $NEU_RECIPE_LIBRARY)
+    library = "../library"    # the volume library (default: library.default_dir())
 
     [volumes]                 # volume-library names
     seg = "fly-a/seg-v2"
@@ -116,7 +116,7 @@ def load(path: Path | str, *, library: Path | str | None = None,
     elif "library" in settings:
         library_dir = (here / Path(settings["library"]).expanduser()).resolve()
     else:
-        library_dir = None                  # $NEU_RECIPE_LIBRARY, if a volume needs it
+        library_dir = None                  # library.default_dir(), if a volume needs it
     entry = entry or _library_lookup(library_dir)
 
     volumes = {k: entry(v) for k, v in (raw.get("volumes") or {}).items()}

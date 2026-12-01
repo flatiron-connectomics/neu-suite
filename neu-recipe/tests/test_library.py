@@ -49,8 +49,48 @@ def test_the_directory_defaults_to_the_environment(tmp_path, monkeypatch):
     monkeypatch.setenv(lib.ENV_VAR, str(write(tmp_path, fly=SEG)))
     assert lib.get("fly/seg")["kind"] == "segmentation"
     monkeypatch.delenv(lib.ENV_VAR)
+    monkeypatch.chdir(tmp_path)
     with pytest.raises(lib.LibraryError, match=lib.ENV_VAR):
         lib.load()
+
+
+def test_without_the_environment_the_nearest_configs_library_is_used(tmp_path, monkeypatch):
+    monkeypatch.delenv(lib.ENV_VAR, raising=False)
+    found = tmp_path / "configs" / "library"
+    found.mkdir(parents=True)
+    write(found, fly=SEG)
+    deep = tmp_path / "notebooks" / "a"
+    deep.mkdir(parents=True)
+    monkeypatch.chdir(deep)
+    assert lib.default_dir() == found
+    assert lib.get("fly/seg")["kind"] == "segmentation"
+
+
+NODE = ('[volume."fly/dvid-v2"]\nkind = "segmentation"\n'
+        'location = "dvid://dvid.example.org/0123abcd/labels"\n')
+
+
+def test_an_export_gets_its_uuid_and_node_from_the_entry_it_names(tmp_path):
+    volumes = lib.load(write(tmp_path, fly=NODE + SEG + 'export_of = "fly/dvid-v2"\n'))
+    assert volumes["fly/seg"]["export_uuid"] == "0123abcd"
+    assert volumes["fly/seg"]["export_node"] == "dvid://dvid.example.org/0123abcd"
+    assert volumes["fly/dvid-v2"]["dvid_node"] == "dvid://dvid.example.org/0123abcd"
+
+
+@pytest.mark.parametrize("extra, match", [
+    ('export_uuid = "0123abcd"\n', "written once"),
+    ('export_of = "fly/nothing"\n', "not in the library"),
+    ('export_of = "fly/img"\n', "not a dvid://"),
+])
+def test_an_export_must_name_a_dvid_entry_and_not_copy_its_uuid(tmp_path, extra, match):
+    with pytest.raises(lib.LibraryError, match=match):
+        lib.load(write(tmp_path, fly=NODE + IMG + SEG + extra))
+
+
+def test_an_export_of_a_branch_is_refused(tmp_path):
+    branch = NODE.replace("0123abcd", "0123:main")
+    with pytest.raises(lib.LibraryError, match="fixed node"):
+        lib.load(write(tmp_path, fly=branch + SEG + 'export_of = "fly/dvid-v2"\n'))
 
 
 def test_the_listing_marks_superseded_volumes_and_probe_results(tmp_path):

@@ -118,6 +118,7 @@ def test_a_recipe_without_volumes_needs_no_library(tmp_path, monkeypatch):
 
 def test_no_library_at_all_is_a_recipe_error(tmp_path, monkeypatch):
     monkeypatch.delenv("NEU_RECIPE_LIBRARY", raising=False)
+    monkeypatch.chdir(tmp_path)
     with pytest.raises(RecipeError, match="NEU_RECIPE_LIBRARY"):
         load(write_recipe(tmp_path, RECIPE_USING_LIB))
 
