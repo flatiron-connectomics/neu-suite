@@ -27,6 +27,7 @@ _LAZY = {
     "all_body_annotations": "notebook",
     "synapse_counts": "notebook",
     "body_ids": "notebook",
+    "connectome_parts": "notebook",
     "rule": "rules",
     "Rule": "rules",
     "RuleSet": "rules",

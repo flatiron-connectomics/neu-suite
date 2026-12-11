@@ -3,7 +3,7 @@
 import pandas as pd
 import pytest
 
-from neu_mark import io, ops, roi_layers, rule, segprops, tables
+from neu_mark import ops, roi_layers, rule, segprops, tables
 
 POINTS = pd.DataFrame({
     "body": pd.Series([1, 1, 1, 1, 2, 3], dtype="uint64"),
@@ -40,14 +40,13 @@ def test_points_without_rois_are_refused():
 
 
 def test_every_body_gets_the_columns_and_a_rule_can_tag_by_them(tmp_path):
-    io.write_table(POINTS, str(tmp_path / "syn"), "points")
     spec = tmp_path / "rois.toml"
     spec.write_text('[[layer]]\nname = "parts"\ntree = "parts"\n'
                     '[neuropils]\n"OL(L)" = ["ME(L)", "LO(L)"]\n"CX" = ["CBL_EB"]\n'
                     '[ids]\n"OL(L)" = 1\n"ME(L)" = 2\n"LO(L)" = 3\n"CX" = 4\n"CBL_EB" = 5\n')
     bodies = pd.DataFrame({"body": pd.Series([1, 3, 9], dtype="uint64"),
                            "instance": pd.Series(["a", "b", "c"], dtype="string")})
-    frame = ops._with_neuropils(bodies, str(tmp_path / "syn"), str(spec))
+    frame = ops._with_neuropils(bodies, POINTS, str(spec), "a test")
     assert frame["body"].tolist() == [1, 3, 9]
     assert frame.loc[2, "synapse_neuropils"] == {"pre": {}, "post": {}, "all": {}}
 

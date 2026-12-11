@@ -1,7 +1,8 @@
 """Read a volume's ``neuroglancer_segment_properties`` subresource: per-segment labels,
 tags, strings and numbers.
 
-:func:`read_segment_properties` returns plain lists in one read;
+:func:`read_segment_properties` returns plain lists in one read
+(:func:`parse_segment_properties` the same from a document in memory);
 :func:`segment_properties_frame` turns that into a DataFrame indexed by segment id, with
 each tag facet as its own column. Only the ``inline`` form is readable.
 
@@ -17,7 +18,8 @@ from .location import read_json
 
 AT_TYPE = "neuroglancer_segment_properties"
 
-__all__ = ["read_segment_properties", "segment_properties_frame", "SegmentPropertiesProblem"]
+__all__ = ["read_segment_properties", "parse_segment_properties", "segment_properties_frame",
+           "SegmentPropertiesProblem"]
 
 
 class SegmentPropertiesProblem(ValueError):
@@ -50,7 +52,13 @@ def read_segment_properties(volume: str, *, info: Mapping[str, Any] | None = Non
     """
     directory = properties_dir(volume, info)
     where = f"{volume.rstrip('/')}/{directory}"
-    document = read_json(where, "info")
+    return parse_segment_properties(read_json(where, "info"), where=where)
+
+
+def parse_segment_properties(document: Mapping[str, Any] | None, *,
+                             where: str = "the document") -> dict:
+    """What :func:`read_segment_properties` returns, from a ``segment_properties`` info
+    document already in memory (``where`` names it in errors)."""
     declared = (document or {}).get("@type")
     if declared != AT_TYPE:
         raise SegmentPropertiesProblem(

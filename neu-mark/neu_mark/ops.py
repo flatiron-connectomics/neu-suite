@@ -181,6 +181,48 @@ def write_criteria_bodies(source: Mapping[str, Any], path: str, *, criteria,
     sufficient condition that held), ranked by ``syn``; its provenance record keeps the
     whole list section and ``[common]``.
     """
+    from . import selection as _selection
+
+    if "pairs" in criteria.fields and connections is None:
+        raise ValueError(f"[{criteria.name}] has a pairs condition: it needs the "
+                         f"connections table the pairs are counted from")
+    pairs = None
+    if connections is not None:
+        _require_same_node(source, _tables_node(connections), f"the tables at {connections}")
+        (conns,) = _io.read_tables(connections, ("connections",))
+        pairs = _selection.pair_counts(conns)
+
+    chosen = select_criteria_bodies(source, criteria=criteria, rules_path=rules_path,
+                                    annotations_source=annotations_source, pairs=pairs,
+                                    labelmap_source=labelmap_source, sizes_cache=sizes_cache)
+    df, reports, run = chosen["bodies"], chosen["reports"], chosen["run"]
+    run["connections"] = connections
+    directory, name, fmt = _io.split_table_path(path)
+    run["reported"] = {rule_name: {"records": int(len(frame)),
+                                   "table": f"{name}.{rule_name}.{fmt}"}
+                       for rule_name, frame in reports.items()} or None
+    record = _record(source, path, run=run)
+    _io.write_table(df, directory, name, fmt=fmt, metadata=record)
+    for rule_name, frame in reports.items():
+        _io.write_table(frame, directory, f"{name}.{rule_name}", fmt=fmt)
+    _io.write_provenance(directory, record, name=f"{name}.provenance")
+    return {**chosen, "path": path, "record": record}
+
+
+def select_criteria_bodies(source: Mapping[str, Any], *, criteria, rules_path: str,
+                           annotations_source: Mapping[str, Any], pairs=None,
+                           labelmap_source: Mapping[str, Any] | None = None,
+                           sizes_cache: str | None = None) -> dict[str, Any]:
+    """The bodies one list of a criteria file includes, as :func:`write_criteria_bodies`
+    selects them, writing nothing.
+
+    ``pairs`` is each body's connection count (:func:`neu_mark.selection.pair_counts`),
+    needed by a ``pairs`` condition and counted at ``source``'s node. Returns
+    ``{"bodies", "by_category", "unrecorded", "found", "reports", "run"}``: the list
+    (columns as there), what each category contributed, the category of a body with no
+    record, the bodies found with no record per condition field, the ``report_rules``
+    tables, and the provenance fields.
+    """
     import pandas as pd
 
     from . import criteria as _criteria
@@ -191,9 +233,9 @@ def write_criteria_bodies(source: Mapping[str, Any], path: str, *, criteria,
     if "size" in fields and labelmap_source is None:
         raise ValueError(f"[{criteria.name}] has a size condition: it needs a labelmap for "
                          f"the body sizes")
-    if "pairs" in fields and connections is None:
+    if "pairs" in fields and pairs is None:
         raise ValueError(f"[{criteria.name}] has a pairs condition: it needs the "
-                         f"connections table the pairs are counted from")
+                         f"connections the pairs are counted from")
     _require_same_node(source, annotations_source.get("uuid"), "the annotation source")
     if labelmap_source is not None:
         _require_same_node(source, labelmap_source.get("uuid"), "the labelmap sizes")
@@ -206,12 +248,6 @@ def write_criteria_bodies(source: Mapping[str, Any], path: str, *, criteria,
         raise ValueError(f"the rule {rule.name!r} gives no category for a body with no "
                          f"record; it must, so such bodies can be listed or left out")
     look = _criteria.candidate_sources(criteria, unrecorded)
-
-    pairs = None
-    if connections is not None:
-        _require_same_node(source, _tables_node(connections), f"the tables at {connections}")
-        (conns,) = _io.read_tables(connections, ("connections",))
-        pairs = _selection.pair_counts(conns)
 
     records = _tables.keyvalues_to_frame(
         _dvid.fetch_all_body_annotations(annotations_source)["records"])
@@ -287,7 +323,7 @@ def write_criteria_bodies(source: Mapping[str, Any], path: str, *, criteria,
                                       "included": int(len(picked)),
                                       "by": picked.value_counts().to_dict()}
     run = {"criteria": criteria.record(), "rules": _rules_record(ruleset),
-           "connections": connections,
+           "connections": None,                 # where the pairs came from: the caller's
            "labelmap": (labelmap_source or {}).get("instance"),
            "unrecorded_category": unrecorded,
            "unrecorded_found": found or None,
@@ -297,17 +333,8 @@ def write_criteria_bodies(source: Mapping[str, Any], path: str, *, criteria,
            "bodies_selected": int(len(df)), "by_category": by_category,
            "indexes": source.get("indexes"),
            "synapses_total": int(df["syn"].sum()) if len(df) else 0}
-    directory, name, fmt = _io.split_table_path(path)
-    run["reported"] = {rule_name: {"records": int(len(frame)),
-                                   "table": f"{name}.{rule_name}.{fmt}"}
-                       for rule_name, frame in reports.items()} or None
-    record = _record(source, path, run=run)
-    _io.write_table(df, directory, name, fmt=fmt, metadata=record)
-    for rule_name, frame in reports.items():
-        _io.write_table(frame, directory, f"{name}.{rule_name}", fmt=fmt)
-    _io.write_provenance(directory, record, name=f"{name}.provenance")
-    return {"bodies": df, "path": path, "record": record, "by_category": by_category,
-            "unrecorded": unrecorded, "found": found, "reports": reports}
+    return {"bodies": df, "by_category": by_category, "unrecorded": unrecorded,
+            "found": found, "reports": reports, "run": run}
 
 
 def _tables_node(directory: str) -> str | None:
@@ -524,38 +551,16 @@ def segment_properties(bodies_source: Mapping[str, Any], dst: str,
 
     if table is not None:
         _io.split_table_path(table)          # refuse a bad extension before any fetch
-    ruleset = None
-    rules_record = None
-    if rules_path:
-        from . import rules as _rules
-
-        ruleset = _rules.from_module(rules_path)
-        logger.info("loaded %d rule(s) from %s: %s", len(ruleset), rules_path,
-                    ", ".join(ruleset.names))
-        rules_record = _rules.provenance(ruleset)
-    if drop:
-        from .rules import RuleSet
-
-        (ruleset or RuleSet([])).dropping(drop)       # an unknown name fails before a fetch
-
-    frame = _dvid.fetch_body_annotations(bodies_source, bodies)["bodies"]
-    logger.info("%d of %d bodies have a property record", len(frame), len(bodies))
-    if synapses is not None:
-        frame = _with_neuropils(frame, synapses, roi_spec)
-    elif roi_spec is not None:
+    if roi_spec is not None and synapses is None:
         raise ValueError("roi_spec groups the synapse neuropils, so it needs synapses")
-
-    counts = None
-    if counts_source is not None:
-        counts = _dvid.fetch_synapse_counts_for(counts_source, bodies)
-    sizes = None
-    if labelmap_source is not None:
-        sizes = _dvid.fetch_voxel_counts(labelmap_source, bodies)
-
-    extra = {} if max_tags is None else {"max_tags": float(max_tags)}
-    built = segprops.build(frame, rules=ruleset, label=label, drop=tuple(drop),
-                           counts=counts, sizes=sizes, table=table is not None,
-                           requested=bodies, **extra)
+    points = None
+    if synapses is not None:
+        (points,) = _io.read_tables(synapses, ("points",))
+    made = build_segment_properties(
+        bodies_source, bodies, counts_source=counts_source, labelmap_source=labelmap_source,
+        points=points, roi_spec=roi_spec, rules_path=rules_path, label=label, drop=drop,
+        max_tags=max_tags, table=table is not None, synapses_from=synapses)
+    built, frame, rules_record = made["built"], made["frame"], made["rules_record"]
 
     written, linked = [], None
     if dry_run:
@@ -594,12 +599,64 @@ def segment_properties(bodies_source: Mapping[str, Any], dst: str,
             "record": None if dry_run else record, "dry_run": bool(dry_run)}
 
 
-def _with_neuropils(frame, synapses: str, roi_spec: str | None):
+def build_segment_properties(bodies_source: Mapping[str, Any], bodies: Sequence[int], *,
+                             counts_source: Mapping[str, Any] | None = None,
+                             labelmap_source: Mapping[str, Any] | None = None,
+                             points=None, roi_spec: str | None = None,
+                             rules_path: str | None = None, label: str | None = None,
+                             drop: Sequence[str] = (), max_tags: float | None = None,
+                             table: bool = False,
+                             synapses_from: str = "the points given") -> dict[str, Any]:
+    """The fetches and the build behind :func:`segment_properties`, writing nothing.
+
+    ``points`` is a points table with a ``roi`` column (from ``points --rois``), for the
+    rules' ``synapse_neuropils`` (and, with ``roi_spec``, ``synapse_neuropils_top``);
+    ``synapses_from`` names where it came from, for the log. The other options are as
+    there. Returns ``{"built"}`` (:func:`neu_mark.segprops.build`'s result), ``"frame"``
+    (the body records it was built from) and ``"rules_record"``.
+    """
+    from . import segprops
+
+    if roi_spec is not None and points is None:
+        raise ValueError("roi_spec groups the synapse neuropils, so it needs synapses")
+    ruleset = None
+    rules_record = None
+    if rules_path:
+        from . import rules as _rules
+
+        ruleset = _rules.from_module(rules_path)
+        logger.info("loaded %d rule(s) from %s: %s", len(ruleset), rules_path,
+                    ", ".join(ruleset.names))
+        rules_record = _rules.provenance(ruleset)
+    if drop:
+        from .rules import RuleSet
+
+        (ruleset or RuleSet([])).dropping(drop)       # an unknown name fails before a fetch
+
+    frame = _dvid.fetch_body_annotations(bodies_source, bodies)["bodies"]
+    logger.info("%d of %d bodies have a property record", len(frame), len(bodies))
+    if points is not None:
+        frame = _with_neuropils(frame, points, roi_spec, synapses_from)
+
+    counts = None
+    if counts_source is not None:
+        counts = _dvid.fetch_synapse_counts_for(counts_source, bodies)
+    sizes = None
+    if labelmap_source is not None:
+        sizes = _dvid.fetch_voxel_counts(labelmap_source, bodies)
+
+    extra = {} if max_tags is None else {"max_tags": float(max_tags)}
+    built = segprops.build(frame, rules=ruleset, label=label, drop=tuple(drop),
+                           counts=counts, sizes=sizes, table=table,
+                           requested=bodies, **extra)
+    return {"built": built, "frame": frame, "rules_record": rules_record}
+
+
+def _with_neuropils(frame, points, roi_spec: str | None, synapses_from: str):
     """``frame`` with each body's synapse neuropil shares; a body with no synapses gets
     empty ones, so a rule never meets a missing value."""
     from . import tables as _tables
 
-    (points,) = _io.read_tables(synapses, ("points",))
     top = None
     if roi_spec is not None:
         from .roi_layers import load_spec, top_level
@@ -612,7 +669,7 @@ def _with_neuropils(frame, synapses: str, roi_spec: str | None):
         out[column] = [v if isinstance(v, dict) else {"pre": {}, "post": {}, "all": {}}
                        for v in out[column]]
     logger.info("synapse neuropils for %d of %d bodies, from %s", int(frame["body"].isin(
-        shares["body"]).sum()), len(frame), synapses)
+        shares["body"]).sum()), len(frame), synapses_from)
     return out
 
 

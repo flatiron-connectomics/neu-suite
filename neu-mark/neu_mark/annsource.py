@@ -243,27 +243,18 @@ def _assign_levels(pre_xyz: np.ndarray, levels: list[dict[str, Any]],
         depth += 1
 
 
-def build(connections, *, lower_bound: Sequence[float], upper_bound: Sequence[float],
-          voxel_size_xyz: Sequence[float], roi_ids: Mapping[str, int] | None = None,
-          top_level: Mapping[str, str] | None = None,
-          listed: Iterable[int] | None = None,
-          include_partial: bool = True, per_cell: int = 4_000,
-          max_levels: int = 16, seed: int = 0) -> dict[str, Any]:
-    """Everything needed to write a source, from a ``connections`` table.
+def line_values(connections, *, roi_ids: Mapping[str, int] | None = None,
+                top_level: Mapping[str, str] | None = None,
+                listed: Iterable[int] | None = None,
+                include_partial: bool = True) -> dict[str, Any]:
+    """Each line's id, endpoints, bodies and property values, exactly as :func:`build`
+    encodes them; options as there.
 
-    ``roi_ids`` (ROI name to the ROI spec's id) and ``top_level`` (ROI to its top-level
-    neuropil) add the ``roi`` and ``neuropil`` properties, from the table's ``pre_roi`` /
-    ``post_roi`` (:func:`roi_values`). ``listed`` (body ids) adds ``pre_listed`` /
-    ``post_listed``, for hiding synapses on bodies the segmentation does not show.
-
-    Returns ``{"info", "by_id", "relationships", "spatial", "report"}`` where the index values
-    are ``{key: [(chunk_id, payload)]}`` ready for :func:`neu_vol.sharded.write_all`.
-    Nothing is written here, so the caller can inspect or test it first.
+    Returns ``{"frame", "total", "ids", "pre_xyz", "post_xyz", "pre_body", "post_body",
+    "have_pre", "have_post", "properties", "values", "roi_labels"}``. ``frame`` is the
+    table of the lines kept, ``total`` the connections given; endpoints are int32 xyz;
+    bodies are uint64, 0 where ``have_*`` is false; ``values`` has one array per property.
     """
-    import pandas as pd
-
-    from neu_vol import sharded
-
     from . import tables
 
     frame = connections
@@ -321,7 +312,69 @@ def build(connections, *, lower_bound: Sequence[float], upper_bound: Sequence[fl
         **roi_columns,
         **listed_columns,
     }
-    frame = frame.drop(columns=["_tbar_fanout"])
+    return {"frame": frame.drop(columns=["_tbar_fanout"]), "total": total, "ids": ids,
+            "pre_xyz": pre_xyz, "post_xyz": post_xyz,
+            "pre_body": pre_body, "post_body": post_body,
+            "have_pre": have_pre, "have_post": have_post,
+            "properties": props, "values": values, "roi_labels": roi_labels}
+
+
+def as_read(connections, *, voxel_size_xyz: Sequence[float],
+            roi_ids: Mapping[str, int] | None = None,
+            top_level: Mapping[str, str] | None = None,
+            listed: Iterable[int] | None = None,
+            include_partial: bool = True) -> dict[str, Any]:
+    """The source :func:`build` would make, in the form it is read back in, without
+    encoding: ``{"read", "info"}`` as :func:`neu_vol.annotations.read_all` and
+    ``read_info`` return them for the written source (``info`` without index sharding or
+    spatial levels). Options as :func:`build`; the bounds are the lines' extent."""
+    lines = line_values(connections, roi_ids=roi_ids, top_level=top_level, listed=listed,
+                        include_partial=include_partial)
+    relationships = {}
+    for rel, bodies, have in ((REL_PRE, lines["pre_body"], lines["have_pre"]),
+                              (REL_POST, lines["post_body"], lines["have_post"])):
+        offsets = np.concatenate([[0], np.cumsum(have)]).astype("uint64")
+        relationships[rel] = (offsets, bodies[have])
+    geometry = np.hstack([lines["pre_xyz"], lines["post_xyz"]]).astype("<f4")
+    corners = np.vstack([lines["pre_xyz"], lines["post_xyz"]]).astype(float)
+    info = ann.build_info(
+        lower_bound=corners.min(axis=0), upper_bound=corners.max(axis=0) + 1.0,
+        voxel_size_xyz=voxel_size_xyz, annotation_type=ann.LINE,
+        properties=lines["properties"],
+        relationships=[{"id": rel, "key": REL_KEYS[rel]} for rel in (REL_PRE, REL_POST)],
+        by_id={"key": BY_ID_KEY})
+    read = {"ids": lines["ids"], "geometry": geometry,
+            "values": {p["id"]: lines["values"][p["id"]] for p in lines["properties"]},
+            "relationships": relationships}
+    return {"read": read, "info": info}
+
+
+def build(connections, *, lower_bound: Sequence[float], upper_bound: Sequence[float],
+          voxel_size_xyz: Sequence[float], roi_ids: Mapping[str, int] | None = None,
+          top_level: Mapping[str, str] | None = None,
+          listed: Iterable[int] | None = None,
+          include_partial: bool = True, per_cell: int = 4_000,
+          max_levels: int = 16, seed: int = 0) -> dict[str, Any]:
+    """Everything needed to write a source, from a ``connections`` table.
+
+    ``roi_ids`` (ROI name to the ROI spec's id) and ``top_level`` (ROI to its top-level
+    neuropil) add the ``roi`` and ``neuropil`` properties, from the table's ``pre_roi`` /
+    ``post_roi`` (:func:`roi_values`). ``listed`` (body ids) adds ``pre_listed`` /
+    ``post_listed``, for hiding synapses on bodies the segmentation does not show.
+
+    Returns ``{"info", "by_id", "relationships", "spatial", "report"}`` where the index values
+    are ``{key: [(chunk_id, payload)]}`` ready for :func:`neu_vol.sharded.write_all`.
+    Nothing is written here, so the caller can inspect or test it first.
+    """
+    from neu_vol import sharded
+
+    lines = line_values(connections, roi_ids=roi_ids, top_level=top_level, listed=listed,
+                        include_partial=include_partial)
+    frame, total, ids = lines["frame"], lines["total"], lines["ids"]
+    pre_xyz, post_xyz = lines["pre_xyz"], lines["post_xyz"]
+    pre_body, post_body = lines["pre_body"], lines["post_body"]
+    have_pre, have_post = lines["have_pre"], lines["have_post"]
+    props, values, roi_labels = lines["properties"], lines["values"], lines["roi_labels"]
 
     geometry = np.hstack([pre_xyz, post_xyz]).astype("<f4")
 
@@ -392,13 +445,13 @@ def build(connections, *, lower_bound: Sequence[float], upper_bound: Sequence[fl
         "stride": ann.record_size(ann.LINE, props),
         "fanout_max": int(values["tbar_fanout"].max()),
         "fanout_median": float(np.median(values["tbar_fanout"])),
-        "in_roi": int((roi_columns["roi"] != NO_ROI).sum()) if roi_columns else None,
+        "in_roi": int((values["roi"] != NO_ROI).sum()) if roi_labels else None,
         "rois": len(roi_labels["roi"]) if roi_labels else None,
-        "listed_both": (int((listed_columns["pre_listed"] & listed_columns["post_listed"])
-                            .sum()) if listed_columns else None),
-        "listed_neither": (int((~(listed_columns["pre_listed"].astype(bool)
-                                  | listed_columns["post_listed"].astype(bool))).sum())
-                           if listed_columns else None),
+        "listed_both": (int((values["pre_listed"] & values["post_listed"]).sum())
+                        if listed is not None else None),
+        "listed_neither": (int((~(values["pre_listed"].astype(bool)
+                                  | values["post_listed"].astype(bool))).sum())
+                           if listed is not None else None),
         "by_id_shards": 2 ** by_id_sharding["shard_bits"],
         "levels": [{"grid": lvl["grid_shape"], "cells": len(e), "limit": limits[i]}
                    for i, (lvl, e) in enumerate(zip(levels, spatial_entries))],

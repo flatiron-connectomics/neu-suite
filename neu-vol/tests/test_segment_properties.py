@@ -10,8 +10,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from neu_vol.segment_properties import (SegmentPropertiesProblem, read_segment_properties,
-                                        segment_properties_frame)
+from neu_vol.segment_properties import (SegmentPropertiesProblem, parse_segment_properties,
+                                        read_segment_properties, segment_properties_frame)
 
 ROWS = {
     "1": ("KCa_1(L)", ["group:KCa", "side:L", "post:MB(L)", "post:CA(L)"]),
@@ -107,3 +107,11 @@ def test_tags_split_into_facet_and_flag_columns(tmp_path):
 def test_the_frame_accepts_an_earlier_read(tmp_path):
     read = read_segment_properties(_volume(tmp_path))
     assert segment_properties_frame(read).equals(segment_properties_frame(_volume(tmp_path)))
+
+
+def test_a_document_in_memory_parses_as_a_read_does(tmp_path):
+    vol = _volume(tmp_path, numbers={"pre": [9, 8, 7, 6, 5]})
+    document = json.loads((tmp_path / "vol" / "props" / "info").read_text())
+    assert parse_segment_properties(document) == read_segment_properties(vol)
+    with pytest.raises(SegmentPropertiesProblem, match="the document declares"):
+        parse_segment_properties({"@type": "something-else"})

@@ -290,6 +290,14 @@ ann = body_annotations("fly-a/dvid-main", sel.head(50), locked=True)
 record to a destination. Both go through the same functions, so what you see in a notebook
 is what a run would write.
 
+`connectome_parts(node, bodies, rules=..., roi_spec=..., roi_layer=...)` reads a whole
+node: every synapse, plus the segment properties for `bodies`, in the form neu-vol reads a
+published synapse source and segment properties back. In place of `bodies`,
+`criteria=FILE, criteria_list=NAME` chooses the nodes on the node as `select-bodies
+--criteria` does, with pair counts from the synapses just read. neuplex's
+`Connectome.from_dvid` wraps it, so a connectome from the node equals one from the volume
+published from it.
+
 ### DVID sources by library name
 
 Every `--src` (and `--annotations`, `--counts`, `--labelmap`, `--roi-source`) takes a full
