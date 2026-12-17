@@ -127,7 +127,7 @@ def volume_layer(volume: str, *, kind: str | None = None, name: str | None = Non
     if opacity is not None:
         layer["opacity"] = float(opacity)
     return layer, {"voxel_size": meta.get("voxel_size"), "units": meta.get("units"),
-                   "format": fmt}
+                   "format": fmt, "has_channels": bool(meta.get("has_channels"))}
 
 
 @_quiet

@@ -40,6 +40,11 @@ on the command line wins over the file.
     link = "seg"                # share the selection with layer "seg" (linkedSegmentationGroup)
     link_colors = false         # ... but keep this layer's own colours (default: shared too)
 
+    [layer."mito-prob.zarr"]    # an image layer
+    shader = "probability"      # a built-in image shader (`neu-glance shaders`); without
+                                # one, neuroglancer's default grayscale
+    color = "#ffc04d"           # the shader's colour control
+
 A layer is named by the last component of its path. ``name`` renames it after everything
 else is applied, so the other sections, ``[view] select`` and the flags keep using the path's
 name. A ``[layer.NAME]`` the state has no layer for is reported, not refused: one site file
@@ -161,7 +166,7 @@ def parse(doc: Mapping[str, Any], *, where: str = "config") -> dict[str, Any]:
         if not isinstance(entry, Mapping):
             raise ConfigProblem(f"{where}: layer.{name} must be a table")
         known = [*LAYER_DISPLAY, *LAYER_COLORS, *LAYER_SWITCHES, *LAYER_SUBSOURCES, "tab",
-                 *CALLER_KEYS, *LAYER_LINKS]
+                 "shader", *CALLER_KEYS, *LAYER_LINKS]
         bad = set(entry) - set(known)
         if bad:
             raise ConfigProblem(
@@ -189,6 +194,14 @@ def parse(doc: Mapping[str, Any], *, where: str = "config") -> dict[str, Any]:
                     raise ConfigProblem(f"{where}: [layer.{name}] tab must be one of "
                                         f"{', '.join(LAYER_TABS)}, not {value!r}")
                 out["tab"] = value
+                continue
+            if key == "shader":
+                from .shaders import IMAGE_SHADERS
+
+                if value not in IMAGE_SHADERS:
+                    raise ConfigProblem(f"{where}: [layer.{name}] shader must be one of "
+                                        f"{', '.join(IMAGE_SHADERS)}, not {value!r}")
+                out["shader"] = value
                 continue
             if key == "name":
                 if not isinstance(value, str) or not value.strip():
@@ -246,8 +259,35 @@ def shader_control_names(shader: str) -> set[str]:
     return set(re.findall(r"^#uicontrol\s+\w+\s+(\w+)", shader, flags=re.M))
 
 
+def _image_display(layer: dict, display: dict, name: str, multichannel: bool) -> None:
+    """Move ``shader`` and ``color`` out of ``display`` into the image layer's shader."""
+    from .shaders import IMAGE_SHADERS, ShaderProblem, image_shader, shader_color_control
+
+    shader = display.pop("shader", None)
+    color = display.pop(LAYER_COLORS["color"], None)
+    if shader is not None:
+        channels = IMAGE_SHADERS[shader]["channels"]
+        if (channels > 1) != multichannel:
+            raise ConfigProblem(
+                f"config [layer.{name}] shader {shader!r} reads {channels} channel(s) and "
+                f"{name!r} has {'several' if multichannel else 'one'}")
+        layer["shader"] = image_shader(shader, channels=channels)
+    if color is not None:
+        if shader is None:
+            raise ConfigProblem(
+                f"config [layer.{name}] color sets an image layer's shader colour, and "
+                f"neuroglancer's default shader has none: add shader = \"probability\" or "
+                f"\"colormap\"")
+        try:
+            control = shader_color_control(shader, channels=IMAGE_SHADERS[shader]["channels"])
+        except ShaderProblem as e:
+            raise ConfigProblem(f"config [layer.{name}] color: {e}") from None
+        layer["shaderControls"] = {**(layer.get("shaderControls") or {}), control: color}
+
+
 def apply(config: Mapping[str, Any], layers: list[dict], *,
-          kept: Sequence[str] = (), context: Sequence[dict] = ()) -> list[str]:
+          kept: Sequence[str] = (), context: Sequence[dict] = (),
+          multichannel: Sequence[str] = ()) -> list[str]:
     """Apply ``[annotations]`` and ``[layer.*]`` display settings in place. Returns notes.
 
     ``hide``, ``all_segments``, ``color_by`` and ``name`` are not applied here: the caller
@@ -255,6 +295,8 @@ def apply(config: Mapping[str, Any], layers: list[dict], *,
     ``name`` comes last. ``kept`` names
     layers of a state being added to, which a section naming them leaves as they are.
     ``context`` is that state's layers, which a ``link`` may name as well as ``layers``.
+    ``multichannel`` names the image layers whose volume has a channel axis, for checking a
+    ``shader`` reads the channels there are.
     """
     notes: list[str] = []
     by_name = {lyr["name"]: lyr for lyr in layers}
@@ -284,6 +326,11 @@ def apply(config: Mapping[str, Any], layers: list[dict], *,
             notes.append(f"config [layer.{name}]: no such layer in this state, skipped")
             continue
         display = {k: v for k, v in settings.items() if k not in CALLER_KEYS}
+        if layer["type"] == "image":
+            _image_display(layer, display, name, name in multichannel)
+        elif "shader" in display:
+            raise ConfigProblem(f"config [layer.{name}] shader is for an image layer; "
+                                f"{name!r} is a {layer['type']} layer")
         segmentation_only = sorted(set(display) - {"tab"})
         if segmentation_only and layer["type"] != "segmentation":
             raise ConfigProblem(f"config [layer.{name}] sets "

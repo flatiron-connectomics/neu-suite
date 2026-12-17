@@ -975,6 +975,7 @@ def cmd_gen(args) -> int:
     frame_info: dict | None = None
     extents: list[Any] = []
     shader_notes: list[str] = []
+    multichannel: list[dict] = []       # image layers with a channel axis
 
     try:
         site = _config.load(args.config) if args.config else _config.parse({})
@@ -994,6 +995,8 @@ def cmd_gen(args) -> int:
             layer, info = volume_layer(volume, kind="image", opacity=args.image_opacity,
                                        bounds=bounds)
             layers.append(layer)
+            if info["has_channels"]:
+                multichannel.append(layer)
             frame_info = frame_info or info
             extents.append(volume_extent(volume, info["format"]))
         for i, volume in enumerate(args.seg or []):
@@ -1041,7 +1044,8 @@ def cmd_gen(args) -> int:
         # view are left as they are, though a link may name one of its layers.
         config_notes += _config.apply({**site, "view": {}} if base else site, layers,
                                       kept=[lyr.get("name") for lyr in existing],
-                                      context=existing)
+                                      context=existing,
+                                      multichannel=[lyr["name"] for lyr in multichannel])
     except (SourceProblem, ShaderProblem, StateProblem, ValueError,
             json.JSONDecodeError) as e:
         raise SystemExit(str(e)) from None

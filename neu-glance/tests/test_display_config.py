@@ -6,6 +6,7 @@ import pytest
 
 from neu_glance import cli
 from neu_glance.config import ConfigProblem, apply, parse
+from neu_glance.shaders import IMAGE_SHADERS
 from neu_glance.state import parse_url, unique_names
 
 from test_gen import _annotation_source, _volume
@@ -135,6 +136,69 @@ def test_what_neuroglancer_would_ignore_is_refused(doc, message):
 def test_display_keys_on_a_non_segmentation_layer_are_refused():
     with pytest.raises(ConfigProblem, match="only a segmentation"):
         apply(parse({"layer": {"em": {"silhouette": 2}}}), [{"name": "em", "type": "image"}])
+
+
+def test_an_image_layer_takes_a_shader_and_its_colour_from_the_config(tmp_path, capsys):
+    em = _volume(tmp_path, "em")
+    prob = _volume(tmp_path, "prob")
+    state = _gen(tmp_path, capsys, '[layer.prob]\nshader = "probability"\ncolor = "#FFC04D"\n',
+                 "--image", em, "--image", prob)
+    layers = {lyr["name"]: lyr for lyr in state["layers"]}
+    assert layers["prob"]["shader"] == IMAGE_SHADERS["probability"]["source"]
+    assert layers["prob"]["shaderControls"] == {"color": "#ffc04d"}
+    assert "segmentDefaultColor" not in layers["prob"]
+    assert "shader" not in layers["em"]
+
+
+def test_a_shader_alone_keeps_its_default_colour():
+    layer = {"name": "p", "type": "image"}
+    apply(parse({"layer": {"p": {"shader": "grayscale"}}}), [layer])
+    assert layer["shader"] == IMAGE_SHADERS["grayscale"]["source"]
+    assert "shaderControls" not in layer
+
+
+def test_an_image_colour_goes_to_the_colour_control_of_the_shader_named():
+    layer = {"name": "p", "type": "image"}
+    apply(parse({"layer": {"p": {"shader": "colormap", "color": "white"}}}), [layer])
+    assert layer["shaderControls"] == {IMAGE_SHADERS["colormap"]["color"]: "#ffffff"}
+
+
+@pytest.mark.parametrize("settings, layer_type, multichannel, message", [
+    ({"color": "white"}, "image", False, "default shader has none"),
+    ({"shader": "grayscale", "color": "white"}, "image", False, "no single colour"),
+    ({"shader": "probability"}, "image", True, "has several"),
+    ({"shader": "rgb"}, "image", False, "has one"),
+    ({"shader": "probability"}, "segmentation", False, "for an image layer"),
+    ({"shader": "probability"}, "annotation", False, "for an image layer"),
+])
+def test_an_image_shader_neuroglancer_could_not_use_is_refused(settings, layer_type,
+                                                               multichannel, message):
+    layers = [{"name": "p", "type": layer_type}]
+    with pytest.raises(ConfigProblem, match=message):
+        apply(parse({"layer": {"p": settings}}), layers,
+              multichannel=["p"] if multichannel else [])
+
+
+def test_gen_checks_an_image_shader_against_the_volumes_channels(tmp_path, monkeypatch):
+    from neu_glance import sources
+
+    real = sources.volume_layer
+
+    def with_channels(volume, **kwargs):
+        layer, info = real(volume, **kwargs)
+        return layer, {**info, "has_channels": True}
+
+    monkeypatch.setattr(sources, "volume_layer", with_channels)
+    prob = _volume(tmp_path, "prob")
+    cfg = tmp_path / "ngl.toml"
+    cfg.write_text('[layer.prob]\nshader = "probability"\n')
+    with pytest.raises(SystemExit, match="has several"):
+        cli.cmd_gen(cli._parse_args(["gen", "--image", prob, "--config", str(cfg)]))
+
+
+def test_an_unknown_image_shader_is_refused():
+    with pytest.raises(ConfigProblem, match="shader must be one of"):
+        parse({"layer": {"p": {"shader": "probabilty"}}})
 
 
 VIEW = """

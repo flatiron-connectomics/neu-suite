@@ -67,7 +67,10 @@ to put first, in that order, the rest following), and `[layer.NAME]` with
 `silhouette`, `opacity_2d`, `opacity_3d`, `color`, `pick`, `hover_highlight`, `skeletons` (false leaves the
 source's skeletons unloaded, until ticked in its Source tab), `tab`, `hide`, `archive`
 (kept in the state but off the layer bar until restored from the layer list),
-`all_segments`, `color_by` and `name`. One site file can serve several states: `--show NAME`
+`all_segments`, `color_by` and `name`. An image layer takes `shader`, one of the built-in image
+shaders (`neu-glance shaders`; without it neuroglancer's default grayscale), and `color`, which
+there sets that shader's colour: `shader = "probability"` with `color = "#ffc04d"` draws a
+probability map in one colour whose opacity is the value. One site file can serve several states: `--show NAME`
 adds a layer the file hides or archives switched on, in the layer bar, and `--unarchive NAME`
 keeps a layer the file archives in the layer bar, on or off as the file says.
 
