@@ -746,6 +746,84 @@ def test_a_dry_run_writes_only_the_table_with_its_provenance(tmp_path, dvid_serv
     assert (tmp_path / "report" / "segprops.provenance.json").exists()
 
 
+JOIN_RULES = '''
+from neu_mark import rule
+
+LABEL = "instance"
+
+
+@rule(tag=False, publish="number", needs=["weight"], missing=0)
+def weight(r):
+    """a joined number"""
+    return r["weight"]
+
+
+@rule(tag=False, publish=True, needs=["col"])
+def col(r):
+    """a joined string"""
+    return r["col"]
+
+
+@rule(tag=False, needs=["n"])
+def n(r):
+    """a joined integer, which stays one"""
+    return None if r["n"] is None else repr(r["n"])
+'''
+
+
+def _join_run(tmp_path, tables, *extra):
+    from neu_mark.cli import main
+
+    rules = tmp_path / "join_rules.py"
+    rules.write_text(JOIN_RULES)
+    paths = []
+    for k, table in enumerate(tables):
+        path = tmp_path / f"join{k}.parquet"
+        pd.DataFrame(table).to_parquet(path)
+        paths += ["--join", str(path)]
+    vol = _meshed_volume(tmp_path, [])
+    main(["segment-properties", "--src", KV_URL, "--dst", vol, "--bodies", "1,2",
+          "--rules", str(rules), *paths, *extra])
+    return vol
+
+
+def test_joined_columns_reach_the_rules_and_are_recorded(tmp_path, dvid_server):
+    out = str(tmp_path / "t.parquet")
+    _join_run(tmp_path, [{"body": [1, 99], "weight": [0.25, 1.0], "n": [3, 4]},
+                         {"body": [1, 2], "col": ["B3", "C4"]}], "--table", out)
+    info = json.loads((tmp_path / "seg" / "segment_properties" / "info").read_text())
+    props = {p["id"]: p for p in info["inline"]["properties"]}
+    assert info["inline"]["ids"] == ["1", "2"]
+    assert props["weight"]["values"] == [0.25, 0.0]    # body 2 is not in the table
+    assert props["col"]["values"] == ["B3", "C4"]
+    rec = json.loads((tmp_path / "seg" / "segment_properties" / "provenance.json")
+                     .read_text())
+    assert [(j["columns"], j["rows"], j["matched"]) for j in rec["run"]["join"]] == [
+        (["weight", "n"], 2, 1), (["col"], 2, 2)]
+    t = pd.read_parquet(out).set_index("body")
+    assert t.loc[1, "n"] == "3" and pd.isna(t.loc[2, "n"])   # "3", not "3.0"
+
+
+@pytest.mark.parametrize("tables, match", [
+    ([{"body": [1, 1], "weight": [0.1, 0.2]}], "more than once"),
+    ([{"bodyid": [1], "weight": [0.1]}], "no 'body' column"),
+    ([{"body": [1], "instance": ["x"]}], r"\['instance'\] are already"),
+    ([{"body": [1], "weight": [0.1]}, {"body": [1], "weight": [0.2]}],
+     r"\['weight'\] are already"),
+])
+def test_a_join_is_refused_rather_than_guessed(tmp_path, dvid_server, tables, match):
+    with pytest.raises(SystemExit, match=match):
+        _join_run(tmp_path, tables)
+
+
+def test_a_join_without_a_table_extension_is_refused_before_any_fetch(tmp_path):
+    from neu_mark.cli import main
+
+    with pytest.raises(SystemExit, match="no table extension"):
+        main(["segment-properties", "--src", KV_URL, "--dst", str(tmp_path), "--bodies", "1",
+              "--join", str(tmp_path / "t.txt")])
+
+
 def test_a_table_without_a_table_extension_is_refused_before_any_fetch(tmp_path):
     from neu_mark.cli import main
 

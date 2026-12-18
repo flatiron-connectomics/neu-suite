@@ -194,6 +194,19 @@ def region(r):
     return next(iter(shares), None) if shares and max(shares.values()) > 0.5 else None
 ```
 
+Anything else computed per body comes in with `--join TABLE` (repeatable): a `.parquet`,
+`.csv` or `.feather` table, local or `s3://`, with a `body` column. Its other columns are
+added to every record, missing (`None` to a rule) for a body it does not list. A body
+listed twice, or a column the records already have, is refused rather than guessed at.
+Like `--synapses`, a joined column reaches the document only through a rule:
+
+```python
+@rule(tag=False, publish="number", needs=("retina_spread",), missing=-1)
+def retina_spread(r):
+    """spread of the cell's retinal input, in column spacings"""
+    return r["retina_spread"]
+```
+
 **The ROI set is required — there is no "all".** The combined volume is built by writing each
 ROI in turn, so passing every ROI on the node would attribute a point in `ME(L)` to whichever
 of `ME(L)` / `OL(L)` / `all_neuropils` was written last. A name that is not an ROI instance
@@ -410,6 +423,7 @@ What a declaration buys you, beyond the bare function:
 | `consumes` | which tokens of the instance this rule accounts for, so `RuleSet.remainder` can hand you what no rule recognized. Derived from the returned values by default — declare it only where a rule normalizes an alias (`NCL` → `nucleated`) |
 | `tag=False` | produces something other than a tag. `label` and `description` are reserved and set those properties; anything else is computed, reported and written as a column of the `--table` output, but not put in the document |
 | `publish=True` | with `tag=False`, also writes the rule to the document as a `string` property: one value per segment, never listed with the tags, which `neu-glance gen --color-by` can colour by |
+| `publish="number"` | the same as a float32 `number` property, which the viewer can filter and sort by. A number property has no null, so a segment the rule gives no value is an error unless `missing=` names the value to write instead |
 | the docstring | becomes the description — in the coverage report, and on every tag the rule mints, so the viewer explains itself |
 
 Testing one rule, or all of them, on one string:

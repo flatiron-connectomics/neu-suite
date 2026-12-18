@@ -113,6 +113,9 @@ What each piece does:
   already starts with it, and the viewer's search box matches label prefixes as you type.
   Add `publish=True` to also write it to the document as a `string` property, still not a
   tag, so `neu-glance gen --color-by LAYER=parsed_type` can colour each body by its type.
+  `publish="number"` writes a float32 `number` property instead, which the viewer filters
+  and sorts by; give it `missing=` for bodies the rule has no value for. Per-body values
+  computed elsewhere reach the rules through `--join TABLE`.
 - **Reading a column only within its family** (`col` above) is what keeps `E2` an
   ellipsoid-body column on `PEN_E2` from also being an optic lobe column.
 - **Values carrying their family** (`class:OL/Tm`) sort by family in the viewer's list.

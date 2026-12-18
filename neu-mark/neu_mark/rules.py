@@ -38,9 +38,12 @@ logger = logging.getLogger(__name__)
 
 #: Reserved rule names, which set a segment property rather than a tag (declared
 #: ``tag=False``; see :mod:`neu_mark.segprops`). Any other ``tag=False`` rule is evaluated,
-#: coverage-reported and written to the table; with ``publish=True`` it is also a
-#: ``string`` property of the document.
+#: coverage-reported and written to the table; with ``publish`` it is also a ``string``
+#: or ``number`` property of the document.
 RESERVED = ("label", "description")
+
+#: What ``publish`` may name: the property type a ``tag=False`` rule is written as.
+PUBLISH_TYPES = ("string", "number")
 
 
 class Rule:
@@ -50,7 +53,8 @@ class Rule:
                  needs: Sequence[str] | None = None, multi: bool = False,
                  tag: bool = True, prefix: str | None = None,
                  description: str | None = None, drop: bool = False,
-                 consumes: Iterable[str] | Callable | None = None, publish: bool = False):
+                 consumes: Iterable[str] | Callable | None = None,
+                 publish: bool | str = False, missing: float | None = None):
         self.func = func
         self.name = name or getattr(func, "__name__", "rule")
         self._needs = tuple(needs) if needs else None
@@ -79,15 +83,31 @@ class Rule:
                 f"PROPERTY, not a tag. Declare it @rule(name={self.name!r}, tag=False). "
                 f"Left tagged it would quietly mint {self.name}:… tags instead, which is a "
                 f"valid document that simply never sets the property.")
-        #: Whether a ``tag=False`` rule is written to the document as a ``string`` property:
-        #: one value per segment, read by a viewer or ``neu-glance --color-by`` but never
-        #: listed with the tags.
-        self.publish = bool(publish)
+        #: The property type a ``tag=False`` rule is written to the document as, or
+        #: ``None``: ``"string"`` (``publish=True``), read by a viewer or ``neu-glance
+        #: --color-by``, or ``"number"``, which the viewer can filter and sort by. One
+        #: value per segment either way, never listed with the tags.
+        declared = publish
+        if publish is True:
+            publish = "string"
+        if publish not in (False, None, *PUBLISH_TYPES):
+            raise ValueError(f"rule {self.name!r}: publish must be True, False or one of "
+                             f"{PUBLISH_TYPES}, not {publish!r}")
+        self.publish: str | None = publish or None
         if self.publish and (self.tag or self.drop or self.multi or self.name in RESERVED):
             raise ValueError(
-                f"rule {self.name!r} is declared publish=True, which writes one string per "
-                f"segment as a property of its own. That needs tag=False, a single value "
+                f"rule {self.name!r} is declared publish={declared!r}, which writes one value "
+                f"per segment as a property of its own. That needs tag=False, a single value "
                 f"and a name other than {' or '.join(RESERVED)}.")
+        #: For ``publish="number"``: the value written for a segment the rule gives none.
+        #: A number property has no null, so without it such a segment is an error.
+        if missing is not None:
+            if self.publish != "number":
+                raise ValueError(f"rule {self.name!r}: missing= is the value a number "
+                                 f"property writes where the rule gives none, so it needs "
+                                 f"publish='number'")
+            missing = _finite_number(missing, f"rule {self.name!r}: missing=")
+        self.missing = missing
         self.prefix = prefix if prefix is not None else self.name
         self.description = description or (func.__doc__ or "").strip().split("\n")[0]
         self.__doc__ = func.__doc__
@@ -95,12 +115,13 @@ class Rule:
 
     @property
     def kind(self) -> str:
-        """``drop``, ``tag``, ``string`` (a published property) or ``property`` (table only)."""
+        """``drop``, ``tag``, ``string`` / ``number`` (a published property) or
+        ``property`` (table only)."""
         if self.drop:
             return "drop"
         if self.tag:
             return "tag"
-        return "string" if self.publish else "property"
+        return self.publish or "property"
 
     @property
     def needs(self) -> tuple[str, ...]:
@@ -234,7 +255,7 @@ def rule(func: Callable | None = None, /, *, needs: Sequence[str] | None = None,
          multi: bool = False, tag: bool = True, prefix: str | None = None,
          name: str | None = None, description: str | None = None,
          drop: bool = False, consumes: Iterable[str] | Callable | None = None,
-         publish: bool = False):
+         publish: bool | str = False, missing: float | None = None):
     """Declare a function as a rule. Usable bare (``@rule``) or called (``@rule(...)``).
 
     - ``needs``: the columns the rule reads, checked up front. Left out, the rule reads the
@@ -246,17 +267,37 @@ def rule(func: Callable | None = None, /, *, needs: Sequence[str] | None = None,
     - ``drop``: the rule excludes the body it fires on, returning the reason.
     - ``consumes``: the tokens it accounts for, for :meth:`RuleSet.remainder`.
     - ``tag=False``: the rule produces a property, not a tag (see :data:`RESERVED`).
-    - ``publish``: a ``tag=False`` rule is also written to the document as a ``string``
-      property, one value per segment, which ``neu-glance --color-by`` can colour by.
+    - ``publish``: a ``tag=False`` rule is also written to the document, one value per
+      segment: ``True`` or ``"string"`` as a ``string`` property, which ``neu-glance
+      --color-by`` can colour by; ``"number"`` as a float32 ``number`` property, which the
+      viewer can filter and sort by.
+    - ``missing``: with ``publish="number"``, the value written for a segment the rule
+      gives none. A number property has no null (and NaN is not JSON), so without it a
+      segment with no value is an error naming the rule.
 
     The docstring's first line becomes the description shown in reports and in the
     published ``tag_descriptions``. A rule may read a column an earlier rule produced.
     """
     def wrap(f: Callable) -> Rule:
         return Rule(f, name=name, needs=needs, multi=multi, tag=tag, prefix=prefix,
-                    description=description, drop=drop, consumes=consumes, publish=publish)
+                    description=description, drop=drop, consumes=consumes, publish=publish,
+                    missing=missing)
 
     return wrap(func) if func is not None else wrap
+
+
+def _finite_number(value: Any, what: str) -> float:
+    """``value`` as a float, refusing booleans, non-numbers, NaN and infinities."""
+    import math
+    import numbers
+
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{what} must be a number, not {value!r}")
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError(f"{what} must be finite, not {value!r}: a number property is JSON, "
+                         f"which has no NaN or infinity")
+    return value
 
 
 def _row(fields: Mapping[str, Any], *, needs: Iterable[str] = ()) -> pd.Series:
@@ -545,7 +586,7 @@ def provenance(ruleset: RuleSet, *, embed: bool = True,
         "keep": list(ruleset.keep),
         "rules": [{"name": r.name, "description": r.description, "needs": list(r.needs),
                    "multi": r.multi, "tag": r.tag, "drop": r.drop, "prefix": r.prefix,
-                   "publish": r.publish}
+                   "publish": r.publish, "missing": r.missing}
                   for r in ruleset.rules],
         "files": files,
     }

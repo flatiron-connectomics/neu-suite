@@ -167,8 +167,9 @@ def build(bodies, *, rules=None, label: str | None = None, drop: Sequence[str] =
     the rules' own; ``drop`` names rules whose bodies are excluded rather than tagged.
     Evaluation order: drop rules, then tag rules, then the reserved
     ``label``/``description`` rules, then any other ``tag=False`` rule (reported, and a
-    column of the table; in the document only as a ``string`` property, when declared
-    ``publish=True``).
+    column of the table; in the document only when declared ``publish``: as a ``string``
+    property, or with ``publish="number"`` a float32 ``number`` property, the rule's
+    ``missing`` value standing in where it gives none).
 
     Returns ``{"info": …, "report": …}``. Check the report's coverage: a facet that fired on
     2% of bodies looks the same in the viewer as one the data does not have.
@@ -216,8 +217,8 @@ def build(bodies, *, rules=None, label: str | None = None, drop: Sequence[str] =
     # (body, excluded reason, label, description, tags, {quiet rule: values}) for every
     # record, for the table
     outcomes = []
-    # Per segment written, the value of each published rule.
-    strings: list[list[str | None]] = []
+    # Per segment written, the value of each published rule, as the rule returned it.
+    published_values: list[list[Any]] = []
 
     for _index, raw in frame.iterrows():
         row = _plain(raw)
@@ -268,9 +269,8 @@ def build(bodies, *, rules=None, label: str | None = None, drop: Sequence[str] =
         rows.append((int(raw["body"]), label, description, tags))
         outcomes.append((int(raw["body"]), None, label or str(int(raw["body"])),
                          description, tags, quiet))
-        # As the rule returned it, so the document and the table agree.
-        strings.append([str(quiet[r.name][0]).strip() if quiet[r.name] else None
-                        for r in published])
+        published_values.append([quiet[r.name][0] if quiet[r.name] else None
+                                 for r in published])
 
     if not rows:
         raise ValueError("every body was excluded; nothing to write")
@@ -306,9 +306,17 @@ def build(bodies, *, rules=None, label: str | None = None, drop: Sequence[str] =
              "tag_descriptions": [described.get(tag, tag) for tag in vocabulary],
              "values": per_body})
 
+    rule_numbers = []
     for k, r in enumerate(published):
-        prop = {"id": r.name, "type": "string",
-                "values": [row[k] or "" for row in strings]}
+        column = [row[k] for row in published_values]
+        if r.publish == "number":
+            prop = {"id": r.name, "type": "number", "data_type": "float32",
+                    "values": _rule_numbers(r, column, ids)}
+            rule_numbers.append(r.name)
+        else:
+            # As the rule returned it, so the document and the table agree.
+            prop = {"id": r.name, "type": "string",
+                    "values": [str(v).strip() if v is not None else "" for v in column]}
         if r.description:
             prop["description"] = r.description
         properties.append(prop)
@@ -345,8 +353,8 @@ def build(bodies, *, rules=None, label: str | None = None, drop: Sequence[str] =
         "rules": {"source": ruleset.source, "names": ruleset.names},
         "label": label_column,
         "absent_columns": absent,
-        "numbers": [p["id"] for p in numbers],
-        "strings": [r.name for r in published],
+        "numbers": [*rule_numbers, *(p["id"] for p in numbers)],
+        "strings": [r.name for r in published if r.publish == "string"],
         "untagged": sum(1 for v in per_body if not v),
     }
     out = {"info": info, "report": report}
@@ -507,6 +515,29 @@ def check_vocabulary(vocabulary: Sequence[str], distinct: Mapping[str, set], *,
             f"distinct values — if it is returning the whole instance string, that is the "
             f"bug; if the dataset really is this diverse, raise max_tags.")
     return limit
+
+
+def _rule_numbers(rule, values: Sequence[Any], ids: Sequence[str]) -> list[float]:
+    """A ``publish="number"`` rule's value per segment, ``rule.missing`` where it gave none.
+
+    Refuses a value that is not a finite number, and a segment with no value when the rule
+    declares no ``missing``: a number property has no null, and NaN is not JSON."""
+    from .rules import _finite_number
+
+    out, absent = [], []
+    for body, value in zip(ids, values):
+        if value is None:
+            absent.append(body)
+            out.append(rule.missing)
+        else:
+            out.append(_finite_number(value, f"rule {rule.name!r} for body {body}"))
+    if absent and rule.missing is None:
+        raise ValueError(
+            f"rule {rule.name!r} (publish='number') gave no value for {len(absent)} of "
+            f"{len(ids)} segments, e.g. {', '.join(absent[:5])}. A number property has no "
+            f"null: declare the value to write instead, @rule(..., missing=VALUE), or return "
+            f"a number for every segment.")
+    return out
 
 
 def _number_properties(ids: Sequence[str], *, counts=None, sizes=None) -> list[dict]:

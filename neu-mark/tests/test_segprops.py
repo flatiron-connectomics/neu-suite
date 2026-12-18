@@ -456,6 +456,69 @@ def test_a_published_rule_may_not_take_another_propertys_id():
         _build(BODIES, rules=[syn], counts=COUNTS)
 
 
+def _type_length(*, missing=None):
+    @rule(tag=False, publish="number", needs=["type"], missing=missing)
+    def type_length(r):
+        """characters in the curated type"""
+        return len(r["type"]) if r["type"] else None
+
+    return type_length
+
+
+def test_a_number_rule_is_a_float32_number_property_with_its_missing_value():
+    result = _build(BODIES, rules=[_type_length(missing=-1)], table=True)
+    prop = _props(result["info"])["type_length"]
+    assert prop == {"id": "type_length", "type": "number", "data_type": "float32",
+                    "description": "characters in the curated type",
+                    "values": [3.0, -1.0, 2.0, -1.0, -1.0, -1.0]}
+    assert "type_length" in result["report"]["numbers"]
+    assert "type_length" not in result["report"]["strings"]
+    assert result["report"]["coverage"]["type_length"]["kind"] == "number"
+    # The table keeps what the rule returned; the stand-in is the document's alone.
+    table = result["table"].set_index("body")
+    assert table.loc[1, "type_length"] == 3 and table.loc[2, "type_length"] is None
+
+
+def test_a_number_rule_without_missing_refuses_a_segment_it_gives_no_value():
+    with pytest.raises(ValueError, match=r"'type_length'.*4 of 6 segments, e\.g\. 2, 4"):
+        _build(BODIES, rules=[_type_length()])
+
+
+def test_a_number_rule_returning_nan_counts_as_giving_no_value():
+    @rule(tag=False, publish="number", missing=0)
+    def weight(r):
+        """nan where the type is unknown"""
+        return 1.5 if r["type"] else float("nan")
+
+    values = _props(_build(BODIES, rules=[weight])["info"])["weight"]["values"]
+    assert values == [1.5, 0.0, 1.5, 0.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize("value", ["3", True, float("inf")])
+def test_a_number_rule_refuses_a_value_that_is_not_a_finite_number(value):
+    @rule(tag=False, publish="number", missing=0)
+    def bad(r):
+        """not a number"""
+        return value
+
+    with pytest.raises(ValueError, match=r"rule 'bad' for body 1"):
+        _build(BODIES, rules=[bad])
+
+
+@pytest.mark.parametrize("kw, match", [
+    ({"publish": "numbers"}, "publish must be"),
+    ({"publish": "number", "tag": True}, "publish='number'"),
+    ({"publish": True, "missing": 0}, "needs publish='number'"),
+    ({"missing": 0}, "needs publish='number'"),
+    ({"publish": "number", "missing": float("nan")}, "must be finite"),
+    ({"publish": "number", "missing": "0"}, "must be a number"),
+])
+def test_publish_and_missing_are_validated_at_declaration(kw, match):
+    kw.setdefault("tag", False)
+    with pytest.raises(ValueError, match=match):
+        rule(lambda r: None, **kw)
+
+
 def test_tag_descriptions_come_from_the_rule_that_minted_the_tag():
     tags = _props(_built()["info"])["tags"]
     described = dict(zip(tags["tags"], tags["tag_descriptions"]))

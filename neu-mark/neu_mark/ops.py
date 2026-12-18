@@ -522,6 +522,7 @@ def segment_properties(bodies_source: Mapping[str, Any], dst: str,
                        counts_source: Mapping[str, Any] | None = None,
                        labelmap_source: Mapping[str, Any] | None = None,
                        synapses: str | None = None, roi_spec: str | None = None,
+                       join: Sequence[str] = (),
                        rules_path: str | None = None, label: str | None = None,
                        drop: Sequence[str] = (), max_tags: float | None = None,
                        link: bool = True,
@@ -546,6 +547,11 @@ def segment_properties(bodies_source: Mapping[str, Any], dst: str,
     ``synapse_neuropils`` column (:func:`neu_mark.tables.body_neuropil_fractions`), and
     ``roi_spec`` (a ``roi-layers`` spec) a ``synapse_neuropils_top`` column grouping those
     by top-level neuropil.
+
+    ``join`` names per-body tables (``.parquet``, ``.csv`` or ``.feather``, local or
+    ``s3://``; see :func:`read_join`) whose columns are added to every record for the rules
+    to read, as ``synapses`` adds its columns. Like those, a joined column is published only
+    through a rule (``publish``).
     """
     from . import segprops
 
@@ -553,13 +559,14 @@ def segment_properties(bodies_source: Mapping[str, Any], dst: str,
         _io.split_table_path(table)          # refuse a bad extension before any fetch
     if roi_spec is not None and synapses is None:
         raise ValueError("roi_spec groups the synapse neuropils, so it needs synapses")
+    joins = [(path, read_join(path)) for path in join]
     points = None
     if synapses is not None:
         (points,) = _io.read_tables(synapses, ("points",))
     made = build_segment_properties(
         bodies_source, bodies, counts_source=counts_source, labelmap_source=labelmap_source,
-        points=points, roi_spec=roi_spec, rules_path=rules_path, label=label, drop=drop,
-        max_tags=max_tags, table=table is not None, synapses_from=synapses)
+        points=points, roi_spec=roi_spec, joins=joins, rules_path=rules_path, label=label,
+        drop=drop, max_tags=max_tags, table=table is not None, synapses_from=synapses)
     built, frame, rules_record = made["built"], made["frame"], made["rules_record"]
 
     written, linked = [], None
@@ -584,7 +591,7 @@ def segment_properties(bodies_source: Mapping[str, Any], dst: str,
            "drop": list(drop),
            # The rules decide what the document says; see `rules.provenance`.
            "rules": rules_record,
-           "synapses": synapses, "roi_spec": roi_spec,
+           "synapses": synapses, "roi_spec": roi_spec, "join": made["joined"] or None,
            "linked": linked, "table": table, "dry_run": True if dry_run else None}
     record = _record(bodies_source, dst, run=run)
     if not dry_run:
@@ -603,6 +610,7 @@ def build_segment_properties(bodies_source: Mapping[str, Any], bodies: Sequence[
                              counts_source: Mapping[str, Any] | None = None,
                              labelmap_source: Mapping[str, Any] | None = None,
                              points=None, roi_spec: str | None = None,
+                             joins: Sequence[tuple[str, Any]] = (),
                              rules_path: str | None = None, label: str | None = None,
                              drop: Sequence[str] = (), max_tags: float | None = None,
                              table: bool = False,
@@ -611,9 +619,11 @@ def build_segment_properties(bodies_source: Mapping[str, Any], bodies: Sequence[
 
     ``points`` is a points table with a ``roi`` column (from ``points --rois``), for the
     rules' ``synapse_neuropils`` (and, with ``roi_spec``, ``synapse_neuropils_top``);
-    ``synapses_from`` names where it came from, for the log. The other options are as
-    there. Returns ``{"built"}`` (:func:`neu_mark.segprops.build`'s result), ``"frame"``
-    (the body records it was built from) and ``"rules_record"``.
+    ``synapses_from`` names where it came from, for the log. ``joins`` is ``(name,
+    table)`` pairs (:func:`read_join`), joined onto the records by :func:`join_records`.
+    The other options are as there. Returns ``{"built"}``
+    (:func:`neu_mark.segprops.build`'s result), ``"frame"`` (the body records it was built
+    from), ``"rules_record"`` and ``"joined"`` (what each join added).
     """
     from . import segprops
 
@@ -637,6 +647,10 @@ def build_segment_properties(bodies_source: Mapping[str, Any], bodies: Sequence[
     logger.info("%d of %d bodies have a property record", len(frame), len(bodies))
     if points is not None:
         frame = _with_neuropils(frame, points, roi_spec, synapses_from)
+    joined = []
+    for name, extra in joins:
+        frame, record = join_records(frame, extra, name=name)
+        joined.append(record)
 
     counts = None
     if counts_source is not None:
@@ -649,7 +663,50 @@ def build_segment_properties(bodies_source: Mapping[str, Any], bodies: Sequence[
     built = segprops.build(frame, rules=ruleset, label=label, drop=tuple(drop),
                            counts=counts, sizes=sizes, table=table,
                            requested=bodies, **extra)
-    return {"built": built, "frame": frame, "rules_record": rules_record}
+    return {"built": built, "frame": frame, "rules_record": rules_record, "joined": joined}
+
+
+def read_join(path: str):
+    """A per-body table to join onto the records: ``.parquet``, ``.csv`` or ``.feather``,
+    local or ``s3://``, with a ``body`` column holding each body at most once."""
+    from neu_vol.retry import with_retry
+
+    directory, name, fmt = _io.split_table_path(path)
+    table = with_retry(lambda: _io.read_table(directory, name, fmt=fmt), label=f"join {path}")
+    if "body" not in table.columns:
+        raise ValueError(f"{path} has no 'body' column to join on (it has "
+                       f"{', '.join(map(str, table.columns))})")
+    repeated = table["body"][table["body"].duplicated()]
+    if len(repeated):
+        raise ValueError(f"{path} lists {len(repeated)} bodies more than once, e.g. "
+                         f"{list(repeated[:5])}: a join adds one value per body")
+    return table
+
+
+def join_records(frame, table, *, name: str):
+    """``frame`` (body records) with ``table``'s columns added, matched on ``body``; a body
+    the table does not list gets missing values, which a rule sees as ``None``. A column
+    the records already have is refused rather than overwritten or renamed, since a rule
+    reading it would silently get the other value. Returns ``(frame, record)``, the record
+    saying what was joined."""
+    added = [c for c in table.columns if c != "body"]
+    taken = sorted(set(added) & set(frame.columns))
+    if taken:
+        raise ValueError(f"{name}: column(s) {taken} are already in the body records; rename "
+                         f"them in the table")
+    import pandas as pd
+
+    # Nullable types, so an integer column stays integer where a body is unlisted.
+    nullable = {c: "Int64" if pd.api.types.is_integer_dtype(table[c]) else "boolean"
+                for c in added
+                if pd.api.types.is_integer_dtype(table[c]) or pd.api.types.is_bool_dtype(table[c])}
+    table = table.astype({**nullable, "body": frame["body"].dtype})
+    out = frame.merge(table, on="body", how="left")
+    matched = int(frame["body"].isin(table["body"]).sum())
+    logger.info("joined %d column(s) from %s onto %d of %d bodies", len(added), name, matched,
+                len(frame))
+    return out, {"table": name, "columns": added, "rows": int(len(table)),
+                 "matched": matched}
 
 
 def _with_neuropils(frame, points, roi_spec: str | None, synapses_from: str):

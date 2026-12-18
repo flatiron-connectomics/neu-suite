@@ -274,6 +274,11 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--roi-spec", metavar="TOML", default=None,
                    help="a roi-layers spec, with --synapses: adds `synapse_neuropils_top`, "
                         "the same shares grouped by the spec's top-level neuropils.")
+    q.add_argument("--join", metavar="TABLE", action="append", default=None,
+                   help="a per-body table (.parquet, .csv or .feather, local or s3://) with a "
+                        "`body` column: its other columns are added to every record for the "
+                        "rules to read, missing for a body it does not list. Repeatable. "
+                        "Like --synapses, published only through a rule.")
     q.add_argument("--rules", metavar="PATH", default=None,
                    help="a Python module of @rule functions: its RULES, or every @rule at "
                         "module level in "
@@ -817,8 +822,9 @@ def _select_by_criteria(args) -> int:
 def cmd_segment_properties(args) -> int:
     from . import dvid, io, ops, segprops
 
-    if args.table:
-        io.split_table_path(args.table)
+    for path in [args.table] + (args.join or []):
+        if path:
+            io.split_table_path(path)
     bodies_src = dvid.open_bodies_source(_src_spec(args.src, "annotations"),
                                         prefer_locked=bool(args.dvid_locked))
     counts_src = (dvid.open_counts_source(_src_spec(args.counts, "counts", "--counts"),
@@ -834,9 +840,10 @@ def cmd_segment_properties(args) -> int:
 
     result = ops.segment_properties(
         bodies_src, dst, ids, counts_source=counts_src, labelmap_source=labelmap_src,
-        synapses=args.synapses, roi_spec=args.roi_spec, rules_path=args.rules,
-        label=args.label, drop=args.drop or (), max_tags=args.max_tags,
-        link=bool(args.link), table=args.table, dry_run=bool(args.dry_run))
+        synapses=args.synapses, roi_spec=args.roi_spec, join=args.join or (),
+        rules_path=args.rules, label=args.label, drop=args.drop or (),
+        max_tags=args.max_tags, link=bool(args.link), table=args.table,
+        dry_run=bool(args.dry_run))
 
     for line in segprops.format_report(result["report"]):
         print(line)
