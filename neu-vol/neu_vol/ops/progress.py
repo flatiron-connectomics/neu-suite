@@ -21,8 +21,8 @@ DONE_STATUSES = ("written", "empty", "skipped")
 def manifest_counts(path: str) -> dict[int, dict] | None:
     """Per-level progress from a run's manifest, or ``None`` if absent.
 
-    ``{level: {"counts": {status: n}, "total": int|None, "task_shape": [...]|None,
-    "grid": (max index + 1 per axis)}}``.
+    ``{level: {"counts": {status: n}, "total": int|None, "task_shape": (...)|None,
+    "shape": (...)|None, "chunks": (...)|None, "grid": (max index + 1 per axis)}}``.
 
     The unit is the **task**, which may cover many destination chunks; the run records
     each level's task ``total`` before dispatch. ``grid``, the largest block index seen
@@ -48,14 +48,15 @@ def manifest_counts(path: str) -> dict[int, dict] | None:
             group = rec.get("group", rec.get("level"))
             if not isinstance(group, int):
                 continue
-            lv = out.setdefault(group, {"counts": {}, "total": None,
-                                        "task_shape": None, "grid": None})
+            lv = out.setdefault(group, {"counts": {}, "total": None, "task_shape": None,
+                                        "shape": None, "chunks": None, "grid": None})
             if "status" not in rec:                      # a meta line: the denominator
                 meta = rec.get("meta") or {}
                 if isinstance(meta.get("total"), int):
                     lv["total"] = meta["total"]
-                if meta.get("task_shape"):
-                    lv["task_shape"] = tuple(meta["task_shape"])
+                for k in ("task_shape", "shape", "chunks"):
+                    if meta.get(k):
+                        lv[k] = tuple(meta[k])
                 continue
             status = str(rec["status"])
             lv["counts"][status] = lv["counts"].get(status, 0) + 1
@@ -150,6 +151,39 @@ def _precomputed_scale_keys(volume: str) -> dict[int, str]:
     return {i: scales[j]["key"] for i, j in enumerate(finest_first(scales))}
 
 
+def _manifest_only(volume: str, manifest_path: str, manifest: dict[int, dict]) -> dict:
+    """``level_progress`` for a run whose volume metadata is not written yet."""
+    plan = manifest_plan(manifest_path)
+    rows: list[dict] = []
+    for level in sorted(set(manifest) | set(plan)):
+        lv, p = manifest.get(level), plan.get(level, {})
+        if lv is None:
+            rows.append({"level": level, "shape": tuple(p["shape"]),
+                         "chunk": tuple(p["task_shape"]), "done": 0,
+                         "total": int(p["grid_total"]), "written": 0, "empty": 0,
+                         "planned": True, "upper_bound": bool(p.get("upper_bound"))})
+            continue
+        by_status = lv["counts"]
+        chunk = lv["chunks"] or lv["task_shape"] or (tuple(p["task_shape"]) if p else None)
+        total = lv["total"] or p.get("grid_total") or (math.prod(lv["grid"])
+                                                       if lv["grid"] else None)
+        rows.append({"level": level, "shape": lv["shape"] or tuple(p.get("shape", ())),
+                     "chunk": chunk if total else None,
+                     "done": sum(n for s, n in by_status.items() if s in DONE_STATUSES),
+                     "total": total, "written": by_status.get("written", 0),
+                     "empty": by_status.get("empty", 0), "planned": False,
+                     "upper_bound": False})
+    notes = [f"no volume metadata at {volume} yet (a zarr's top-level zarr.json is "
+             "written when the run finishes), so this is counted from the run manifest "
+             "alone"]
+    if any(r["planned"] and r["upper_bound"] for r in rows):
+        notes.append("levels not started yet are counted against their full task grid; "
+                     "with --sparse each shrinks when it starts, so those totals, and the "
+                     "TOTAL, are upper bounds")
+    return {"manifest_path": manifest_path, "source": "manifest", "levels": rows,
+            "notes": notes}
+
+
 def level_progress(volume: str, *, progress_path: str | None = None,
                    storage: bool = False) -> dict:
     """Blocks done per level of ``volume``, against the number each level has.
@@ -165,8 +199,12 @@ def level_progress(volume: str, *, progress_path: str | None = None,
     (``planned``), counted against their task grid; ``upper_bound`` marks a grid that
     ``--sparse`` will shrink when the level starts.
 
-    Raises ``FileNotFoundError`` if nothing at ``volume`` is a volume, and
-    ``ValueError`` for a single-array format, which has no chunks to count.
+    A volume whose metadata is not written yet (a zarr's top-level ``zarr.json`` comes
+    last) is counted from its manifest alone, with a note saying so.
+
+    Raises ``FileNotFoundError`` if nothing at ``volume`` is a volume and no manifest
+    records a run into it, and ``ValueError`` for a single-array format, which has no
+    chunks to count.
     """
     from ..detect import PRECOMPUTED_GZ, detect_backend, require_chunked_volume
     from ..location import default_progress_path
@@ -178,6 +216,8 @@ def level_progress(volume: str, *, progress_path: str | None = None,
 
     fmt = detect_backend(volume)
     if fmt is None:
+        if manifest is not None and (manifest or manifest_plan(manifest_path)):
+            return _manifest_only(volume, manifest_path, manifest)
         raise FileNotFoundError(f"no volume found at {volume}")
     require_chunked_volume(fmt, volume, "neu-vol progress")
     if fmt == PRECOMPUTED_GZ:

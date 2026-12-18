@@ -410,6 +410,25 @@ def test_progress_reports_nothing_at_a_path_with_no_volume(tmp_path, capsys):
     assert "no volume found" in capsys.readouterr().out
 
 
+def test_progress_counts_a_zarr_run_before_its_top_level_metadata_exists(tmp_path, capsys):
+    """A zarr's top-level zarr.json is written last: mid-run, count from the manifest."""
+    dst = str(tmp_path / "mid.zarr")
+    convert(_sparse_source(tmp_path), dst, voxel_size=(8, 8, 8), kind="segmentation",
+            profile="local", chunk=(8, 8, 8), min_dim=8, delete_existing=True)
+    os.remove(os.path.join(dst, "zarr.json"))
+    manifest = dst + ".progress.jsonl"
+    kept = [l for l in open(manifest)
+            if json.loads(l).get("group") in (0, "plan", "source", "reducer")]
+    open(manifest, "w").writelines(kept)
+
+    assert cli.cmd_progress(cli._parse_args(["progress", dst])) == 0
+    out = capsys.readouterr().out
+    assert "no volume found" not in out and "run manifest alone" in out
+    assert _done_total(_level_row(out, 0)) == (64, 64)
+    for level in (1, 2):
+        assert "(not started)" in _level_row(out, level)
+
+
 # --------------------------------------------------------------------------- #
 # progress — the whole pyramid from the start, from the run's recorded plan
 # --------------------------------------------------------------------------- #
