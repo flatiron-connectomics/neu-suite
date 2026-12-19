@@ -384,8 +384,35 @@ def _natural_key(value: str) -> list[tuple[int, int, str]]:
             for p in re.split(r"(\d+)", value) if p]
 
 
+#: A colour in a ``--color-table``: ``#rrggbb``.
+_HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+def check_color_table(table: Any, keys: Sequence[str] = ()) -> dict[str, dict[str, str]]:
+    """``table`` as ``{key: {value: "#rrggbb"}}``, checked: each key one of ``keys`` (when
+    given), each colour ``#rrggbb``. Raises :class:`StateProblem` otherwise."""
+    if not isinstance(table, Mapping):
+        raise StateProblem("a colour table is a JSON object: {property: {value: \"#rrggbb\"}}")
+    wanted = {str(k).strip().rstrip(":") for k in keys}
+    out: dict[str, dict[str, str]] = {}
+    for key, colors in table.items():
+        if wanted and key not in wanted:
+            raise StateProblem(f"the colour table's {key!r} is not one of the properties "
+                               f"coloured by: {', '.join(sorted(wanted))}")
+        if not isinstance(colors, Mapping):
+            raise StateProblem(f"the colour table's {key!r} must map values to colours")
+        bad = [f"{v}={c!r}" for v, c in colors.items()
+               if not (isinstance(c, str) and _HEX_COLOR.fullmatch(c))]
+        if bad:
+            raise StateProblem(f"the colour table's {key!r} has colours that are not "
+                               f"#rrggbb: {', '.join(bad[:5])}")
+        out[key] = {str(v): c.lower() for v, c in colors.items()}
+    return out
+
+
 def colors_by_property(properties: Mapping[str, Any], keys: Sequence[str], *,
-                       seed: int = 0, palette: str = "hash"
+                       seed: int = 0, palette: str = "hash",
+                       table: Mapping[str, Mapping[str, str]] | None = None,
                        ) -> tuple[dict[str, str], dict[str, Any]]:
     """``({segment_id: "#rrggbb"}, report)``: each segment coloured by the first of ``keys``
     it has a value for, for a segmentation layer's ``segmentColors``.
@@ -403,11 +430,17 @@ def colors_by_property(properties: Mapping[str, Any], keys: Sequence[str], *,
     changes when the key's values do: ``spaced`` puts consecutive values (``A2``, ``A3``),
     and the last and first, far apart (:func:`neu_glance.shaders.spaced_color`); ``rainbow``
     runs red to violet in order (:func:`neu_glance.shaders.rainbow_color`).
+
+    ``table`` (:func:`check_color_table`) gives chosen colours, ``{key: {value: colour}}``:
+    a key in it takes each value's colour from there, so one state can colour columns by
+    their layout and the rest by ``palette``. A value the table does not list falls back
+    to ``palette``, and is counted in the report's ``unlisted``.
     """
     from .shaders import rainbow_color, spaced_color, value_color
 
     if palette not in PALETTES:
         raise StateProblem(f"unknown palette {palette!r}: one of {', '.join(PALETTES)}")
+    table = check_color_table(table or {}, keys)
     ids = list(properties.get("ids") or [])
     vocabulary = list(properties.get("vocabulary") or [])
     numbers = set((properties.get("numbers") or {}))
@@ -453,6 +486,7 @@ def colors_by_property(properties: Mapping[str, Any], keys: Sequence[str], *,
     colors: dict[str, str] = {}
     by_key = {key: 0 for key, _ in resolved}
     values: set[str] = set()
+    unlisted: set[str] = set()
     several = 0
     for i, sid in enumerate(ids):
         for key, kind in resolved:
@@ -470,6 +504,13 @@ def colors_by_property(properties: Mapping[str, Any], keys: Sequence[str], *,
                 continue
             several += len(found) > 1
             value = f"{key}:{found[0]}"
+            if key in table and found[0] in table[key]:
+                colors[sid] = table[key][found[0]]
+                values.add(value)
+                by_key[key] += 1
+                break
+            if key in table:
+                unlisted.add(value)
             if palette == "hash":
                 colors[sid] = value_color(value, seed)
             elif palette == "spaced":
@@ -480,7 +521,8 @@ def colors_by_property(properties: Mapping[str, Any], keys: Sequence[str], *,
             by_key[key] += 1
             break
     report = {"segments": len(ids), "colored": len(colors), "by_key": by_key,
-              "values": len(values), "several_values": several}
+              "values": len(values), "several_values": several,
+              "from_table": sorted(table), "unlisted": sorted(unlisted)}
     return colors, report
 
 

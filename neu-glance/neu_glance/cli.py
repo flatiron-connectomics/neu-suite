@@ -580,6 +580,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "are far apart in hue. rainbow: red to violet in sorted order, so the "
                         "order reads as a gradient. Both of those change colours when the "
                         "property's values do")
+    q.add_argument("--color-table", default=None, metavar="FILE",
+                   help="chosen colours for --color-by, a JSON file (local or on a store) of "
+                        "{PROP: {VALUE: \"#rrggbb\"}}: each PROP in it takes its values' "
+                        "colours from there, the others --color-palette's. A value the file "
+                        "does not list falls back to the palette and is reported. For "
+                        "colours that carry meaning, such as columns by their position")
     q.add_argument("--no-pick", action="append", default=None, metavar="LAYER_NAME",
                    help="make clicks go through this segmentation layer (repeatable; sets "
                         "pick false), for a shell enclosing what you want to select")
@@ -915,6 +921,9 @@ def _color_by(args, site: dict, layers: list[dict], new: set[str], *, file) -> N
             raise SystemExit(f"--color-by names no segmentation layer: {name!r}. They are "
                              f"{', '.join(map(str, by_name)) or '(none)'}")
         wanted[name] = [k for k in keys.replace(" ", "").split(",") if k]
+    if args.color_table and not wanted:
+        raise SystemExit("--color-table needs --color-by (or a config color_by) to apply to")
+    table = _color_table(args.color_table)
     volumes = {}
     for name in wanted:
         volumes[name] = layer_volume(by_name[name])
@@ -925,17 +934,40 @@ def _color_by(args, site: dict, layers: list[dict], new: set[str], *, file) -> N
     for name, keys in wanted.items():
         try:
             colors, report = colors_by_property(read_segment_properties(volumes[name]), keys,
-                                                palette=args.color_palette)
+                                                palette=args.color_palette, table=table)
         except (SegmentPropertiesProblem, StateProblem) as e:
             raise SystemExit(f"--color-by {name}: {e}") from None
         by_name[name]["segmentColors"] = colors
         counts = ", ".join(f"{k} {n}" for k, n in report["by_key"].items())
+        tabled = (f"; {','.join(report['from_table'])} from the colour table"
+                  if report["from_table"] else "")
         print(f"  {name}: coloured {report['colored']} of {report['segments']} segments by "
               f"{','.join(keys)} ({counts}; {report['values']} values, "
-              f"{args.color_palette} palette)", file=file)
+              f"{args.color_palette} palette{tabled})", file=file)
+        if report["unlisted"]:
+            shown = ", ".join(report["unlisted"][:8])
+            more = len(report["unlisted"]) - 8
+            print(f"    not in the colour table, so from the palette: {shown}"
+                  f"{f' and {more} more' if more > 0 else ''}", file=file)
         if report["several_values"]:
             print(f"    {report['several_values']} had several values for a facet and took "
                   f"the first", file=file)
+
+
+def _color_table(path: str | None) -> dict | None:
+    """``--color-table``'s file, read (with retry, as it may be on a store) and parsed."""
+    if not path:
+        return None
+    from neu_vol.location import read_bytes
+    from neu_vol.retry import with_retry
+
+    raw = with_retry(lambda: read_bytes(path), label=f"--color-table {path}")
+    if raw is None:
+        raise SystemExit(f"--color-table: no file at {path}")
+    try:
+        return json.loads(raw)
+    except ValueError as e:
+        raise SystemExit(f"--color-table {path}: not JSON ({e})") from None
 
 
 def _renames(args, site: dict, layers: list[dict], new: set[str]) -> dict[str, str]:

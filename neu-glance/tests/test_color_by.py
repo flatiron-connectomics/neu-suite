@@ -134,6 +134,58 @@ def test_a_rainbow_runs_red_to_violet_in_order():
     assert hues == sorted(hues) and abs(hues[-1] - 0.8) < 0.01
 
 
+def test_a_colour_table_colours_its_keys_and_the_palette_the_rest():
+    table = {"col": {"A2": "#112233"}}
+    colors, report = colors_by_property(_props(), ["col", "group"], palette="spaced",
+                                        table=table)
+    assert colors["1"] == "#112233"
+    # A10 is not in the table: the palette's colour for it, reported
+    assert colors["2"] == spaced_color("col", 1, 2)
+    assert report["unlisted"] == ["col:A10"]
+    assert colors["3"] == spaced_color("group", 0, 2)  # group is not in the table
+    assert report["from_table"] == ["col"]
+    assert report["by_key"] == {"col": 2, "group": 1}
+
+
+@pytest.mark.parametrize("table, message", [
+    ({"glom": {"A": "#000000"}}, "not one of the properties"),
+    ({"col": {"A2": "red"}}, "not #rrggbb"),
+    ({"col": ["#000000"]}, "must map values"),
+    (["#000000"], "JSON object"),
+])
+def test_a_bad_colour_table_is_refused(table, message):
+    with pytest.raises(StateProblem, match=message):
+        colors_by_property(_props(), ["col", "group"], table=table)
+
+
+def test_the_cli_reads_a_colour_table(tmp_path, capsys):
+    vol = _with_properties(tmp_path)
+    path = tmp_path / "colors.json"
+    path.write_text(json.dumps({"group": {"LN": "#ABCDEF"}}))
+    cli.cmd_gen(cli._parse_args(["gen", "--seg", vol, "--color-by", "v=group",
+                                 "--color-table", str(path)]))
+    out = capsys.readouterr()
+    layer = parse_url(out.out.strip())["layers"][0]
+    assert layer["segmentColors"]["3"] == "#abcdef"
+    assert layer["segmentColors"]["1"] == value_color("group:Tm2")
+    assert "group from the colour table" in out.err
+    assert "not in the colour table, so from the palette: group:Tm2" in out.err
+
+
+@pytest.mark.parametrize("argv, message", [
+    (["--color-table", "TABLE"], "needs --color-by"),
+    (["--color-by", "v=group", "--color-table", "MISSING"], "no file at"),
+])
+def test_the_cli_refuses_a_colour_table_it_cannot_use(tmp_path, argv, message):
+    vol = _with_properties(tmp_path)
+    path = tmp_path / "colors.json"
+    path.write_text("{}")
+    argv = [a.replace("MISSING", str(tmp_path / "none.json")).replace("TABLE", str(path))
+            for a in argv]
+    with pytest.raises(SystemExit, match=message):
+        cli.cmd_gen(cli._parse_args(["gen", "--seg", vol, *argv]))
+
+
 def test_an_unknown_palette_is_refused():
     with pytest.raises(StateProblem, match="unknown palette"):
         colors_by_property(_props(), ["col"], palette="viridis")
