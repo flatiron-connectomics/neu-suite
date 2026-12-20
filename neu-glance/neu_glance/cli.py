@@ -584,7 +584,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="chosen colours for --color-by, a JSON file (local or on a store) of "
                         "{PROP: {VALUE: \"#rrggbb\"}}: each PROP in it takes its values' "
                         "colours from there, the others --color-palette's. A value the file "
-                        "does not list falls back to the palette and is reported. For "
+                        "does not list falls back to the palette and is reported. One file "
+                        "serves every --color-by layer. For "
                         "colours that carry meaning, such as columns by their position")
     q.add_argument("--no-pick", action="append", default=None, metavar="LAYER_NAME",
                    help="make clicks go through this segmentation layer (repeatable; sets "
@@ -907,7 +908,7 @@ def _color_by(args, site: dict, layers: list[dict], new: set[str], *, file) -> N
     from neu_vol.segment_properties import SegmentPropertiesProblem, read_segment_properties
 
     from .sources import layer_volume
-    from .state import StateProblem, colors_by_property
+    from .state import StateProblem, check_color_table, colors_by_property
 
     by_name = {lyr.get("name"): lyr for lyr in layers if lyr.get("type") == "segmentation"}
     wanted = {n: s["color_by"] for n, s in site["layers"].items()
@@ -924,6 +925,11 @@ def _color_by(args, site: dict, layers: list[dict], new: set[str], *, file) -> N
     if args.color_table and not wanted:
         raise SystemExit("--color-table needs --color-by (or a config color_by) to apply to")
     table = _color_table(args.color_table)
+    if table is not None:  # one table for every coloured layer: checked against all their keys
+        try:
+            table = check_color_table(table, [k for keys in wanted.values() for k in keys])
+        except StateProblem as e:
+            raise SystemExit(f"--color-table: {e}") from None
     volumes = {}
     for name in wanted:
         volumes[name] = layer_volume(by_name[name])
@@ -933,8 +939,9 @@ def _color_by(args, site: dict, layers: list[dict], new: set[str], *, file) -> N
                              f"to read")
     for name, keys in wanted.items():
         try:
+            own = {k: v for k, v in (table or {}).items() if k in keys}
             colors, report = colors_by_property(read_segment_properties(volumes[name]), keys,
-                                                palette=args.color_palette, table=table)
+                                                palette=args.color_palette, table=own)
         except (SegmentPropertiesProblem, StateProblem) as e:
             raise SystemExit(f"--color-by {name}: {e}") from None
         by_name[name]["segmentColors"] = colors

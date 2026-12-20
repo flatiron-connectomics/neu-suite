@@ -172,16 +172,30 @@ def test_the_cli_reads_a_colour_table(tmp_path, capsys):
     assert "not in the colour table, so from the palette: group:Tm2" in out.err
 
 
+def test_one_colour_table_serves_several_coloured_layers(tmp_path, capsys):
+    a, b = _with_properties(tmp_path, "a"), _with_properties(tmp_path, "b")
+    path = tmp_path / "colors.json"
+    path.write_text(json.dumps({"group": {"LN": "#abcdef"}, "col": {"A2": "#112233"}}))
+    cli.cmd_gen(cli._parse_args(["gen", "--seg", a, "--seg", b, "--color-by", "a=group",
+                                 "--color-by", "b=col", "--color-table", str(path)]))
+    layers = {lyr["name"]: lyr for lyr in parse_url(capsys.readouterr().out.strip())["layers"]}
+    assert layers["a"]["segmentColors"]["3"] == "#abcdef"
+    assert layers["b"]["segmentColors"]["1"] == "#112233"
+
+
 @pytest.mark.parametrize("argv, message", [
     (["--color-table", "TABLE"], "needs --color-by"),
     (["--color-by", "v=group", "--color-table", "MISSING"], "no file at"),
+    (["--color-by", "v=group", "--color-table", "OTHER"], "not one of the properties"),
 ])
 def test_the_cli_refuses_a_colour_table_it_cannot_use(tmp_path, argv, message):
     vol = _with_properties(tmp_path)
     path = tmp_path / "colors.json"
     path.write_text("{}")
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"glom": {"GL1": "#000000"}}))
     argv = [a.replace("MISSING", str(tmp_path / "none.json")).replace("TABLE", str(path))
-            for a in argv]
+            .replace("OTHER", str(other)) for a in argv]
     with pytest.raises(SystemExit, match=message):
         cli.cmd_gen(cli._parse_args(["gen", "--seg", vol, *argv]))
 

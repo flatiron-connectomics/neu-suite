@@ -96,7 +96,8 @@ gradient. Where colours should carry a meaning no palette knows (columns coloure
 they lie, say), `--color-table FILE` gives them: a JSON file, local or on a store, of
 `{PROP: {VALUE: "#rrggbb"}}`. Each property in it takes its values' colours from the file and
 the rest take `--color-palette`'s; a value the file does not list falls back to the palette
-and is reported. A layer the state does not have is skipped with a
+and is reported. With several `--color-by`, one file serves them all: each layer
+takes the properties it is coloured by. A layer the state does not have is skipped with a
 note, so one file serves many states; an unknown key or a shader control the shader does not
 declare is refused, since neuroglancer would ignore it.
 
