@@ -376,21 +376,24 @@ def test_an_incoming_layer_is_named_as_the_viewer_will_show_it(tmp_path, capsys)
     assert "meshSilhouetteRendering" not in layers["v"]
 
 
-def test_the_config_leaves_an_into_states_layers_and_view_alone(tmp_path, capsys):
+def test_the_config_reaches_an_into_states_layers_but_not_its_view(tmp_path, capsys):
     vol = _with_properties(tmp_path)
     cfg = tmp_path / "c.toml"
+    # "v" is the path name of the layer the state shows as "seg"
     cfg.write_text('[view]\nprojection_scale = 9.0\n'
-                   '[layer.rois]\nsilhouette = 4\nhide = true\ncolor_by = "group"\n')
+                   '[layer.rois]\nsilhouette = 4\nhide = true\n'
+                   '[layer.v]\ncolor_by = "group"\nname = "neurons"\n')
     out = tmp_path / "out.json"
     cli.cmd_gen(cli._parse_args(["gen", "--into", _saved_state(tmp_path, vol),
                                  "--config", str(cfg), "--format", "state",
                                  "--out", str(out)]))
     err = capsys.readouterr().err
     state = json.loads(out.read_text())
-    rois = {lyr["name"]: lyr for lyr in state["layers"]}["rois"]
-    assert "meshSilhouetteRendering" not in rois and "visible" not in rois
+    layers = {lyr["name"]: lyr for lyr in state["layers"]}
+    assert layers["rois"]["meshSilhouetteRendering"] == 4.0
+    assert layers["rois"]["visible"] is False
+    assert layers["neurons"]["segmentColors"]["1"] == value_color("group:Tm2")
     assert "projectionScale" not in state
-    assert "left the --into state's own layers as they are: rois" in err
     assert "[view] not applied" in err
 
 

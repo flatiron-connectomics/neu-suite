@@ -526,6 +526,110 @@ def test_replace_updates_a_layer_added_before_rather_than_adding_it_again(tmp_pa
     assert [lyr["name"] for lyr in again["layers"]] == ["EM", "s", "n", "x", "s-2"]  # unordered
 
 
+# --------------------------------------------------------------------------- #
+# a config's sections reach the --into state's own layers
+# --------------------------------------------------------------------------- #
+def _scene(tmp_path, capsys, base, toml, *extra) -> dict:
+    cfg = tmp_path / "scene.toml"
+    cfg.write_text(toml)
+    out = tmp_path / "scene.json"
+    assert cli.cmd_gen(cli._parse_args(["gen", "--into", str(base), "--config", str(cfg),
+                                        "--format", "state", "--out", str(out),
+                                        *extra])) == 0
+    capsys.readouterr()
+    return json.loads(out.read_text())
+
+
+def _named(state) -> dict:
+    return {lyr["name"]: lyr for lyr in state["layers"]}
+
+
+def test_a_scene_config_reaches_the_base_layers_by_their_paths(tmp_path, capsys):
+    base, _ = _base_state(tmp_path, capsys)
+    layers = _named(_scene(tmp_path, capsys, base, """
+[layer.em]
+hide = true
+[layer.n]
+silhouette = 3
+archive = true
+[layer.x]
+name = "X"
+"""))
+    assert layers["EM"]["visible"] is False          # the layer the base shows as EM
+    assert layers["n"]["meshSilhouetteRendering"] == 3.0 and layers["n"]["archived"] is True
+    assert "x" not in layers and "X" in layers
+
+
+def test_a_section_finds_a_layer_by_the_name_it_shows_when_no_path_matches(tmp_path, capsys):
+    base, _ = _base_state(tmp_path, capsys)
+    layers = _named(_scene(tmp_path, capsys, base, "[layer.EM]\nhide = true\n"))
+    assert layers["EM"]["visible"] is False
+
+
+def test_false_shows_and_restores_a_base_layer_and_a_flag_wins(tmp_path, capsys):
+    base, _ = _base_state(tmp_path, capsys)
+    off = _scene(tmp_path, capsys, base, "[layer.n]\nhide = true\narchive = true\n")
+    (tmp_path / "base.json").write_text(json.dumps(off))
+    on = _named(_scene(tmp_path, capsys, base, "[layer.n]\nhide = false\narchive = false\n"))
+    assert "visible" not in on["n"] and "archived" not in on["n"]
+    kept = _named(_scene(tmp_path, capsys, base, "[layer.n]\nhide = false\narchive = false\n",
+                         "--hide", "n", "--archive", "n"))
+    assert kept["n"]["visible"] is False and kept["n"]["archived"] is True
+
+
+def test_a_base_states_own_config_changes_none_of_its_layers(tmp_path, capsys):
+    base, cfg = _base_state(tmp_path, capsys)
+    again = _scene(tmp_path, capsys, base, cfg.read_text())
+    assert again["layers"] == json.loads(base.read_text())["layers"]
+
+
+def test_a_link_to_a_renamed_base_layer_names_it_as_shown(tmp_path, capsys):
+    em = _volume(tmp_path, "em")
+    n = _volume(tmp_path, "n", kind="segmentation", dtype="uint64")
+    (tmp_path / "b.toml").write_text('[layer.n]\nname = "neurons"\n')
+    base = tmp_path / "base.json"
+    assert cli.cmd_gen(cli._parse_args(["gen", "--image", em, "--seg", n, "--config",
+                                        str(tmp_path / "b.toml"), "--format", "state",
+                                        "--out", str(base)])) == 0
+    capsys.readouterr()
+    s = _volume(tmp_path, "s", kind="segmentation", dtype="uint64")
+    layers = _named(_scene(tmp_path, capsys, base, '[layer.s]\nlink = "n"\n', "--seg", s))
+    assert layers["s"]["linkedSegmentationGroup"] == "neurons"
+    assert layers["s"]["linkedSegmentationColorGroup"] == "neurons"
+
+
+def test_an_image_shader_reaches_a_base_image_layer(tmp_path, capsys):
+    base, _ = _base_state(tmp_path, capsys)
+    layers = _named(_scene(tmp_path, capsys, base,
+                           '[layer.em]\nshader = "probability"\ncolor = "#ffc04d"\n'))
+    assert "#uicontrol" in layers["EM"]["shader"]
+    assert "#ffc04d" in layers["EM"]["shaderControls"].values()
+
+
+def test_all_segments_adds_a_base_layers_listed_ids_to_its_selection(tmp_path, capsys):
+    from test_color_by import _props, _saved_state, _with_properties
+
+    vol = _with_properties(tmp_path)
+    saved = json.loads(open(_saved_state(tmp_path, vol)).read())
+    saved["layers"][0]["segments"] = ["999"]          # "seg", reading volume "v"
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps(saved))
+    layers = _named(_scene(tmp_path, capsys, base, "[layer.v]\nall_segments = true\n"))
+    assert layers["seg"]["segments"] == ["999", *(str(i) for i in _props()["ids"])]
+
+
+def test_match_layers_prefers_one_path_then_falls_back_to_the_name():
+    from neu_glance.config import match_layers
+
+    syn = "precomputed://s3://b/synapses"
+    layers = [{"name": "synapses", "source": syn}, {"name": "presyn", "source": syn},
+              {"name": "EM", "source": {"url": "zarr://s3://b/em.zarr"}},
+              {"name": "y", "source": "precomputed://s3://b/x"}]
+    found = match_layers(["synapses", "presyn", "em.zarr", "x", "y", "z"], layers)
+    assert {k: v["name"] for k, v in found.items()} == {
+        "synapses": "synapses", "presyn": "presyn", "em.zarr": "EM", "x": "y", "y": "y"}
+
+
 @pytest.mark.parametrize("doc, message", [
     ({"view": {"axis_lines": "no"}}, "true or false"),
     ({"view": {"order": "em"}}, "list of layer names"),

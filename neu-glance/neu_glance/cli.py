@@ -187,8 +187,9 @@ def _add_output_flags(q: argparse.ArgumentParser, *, formats: tuple[str, ...],
                         "one — a neuroglancer URL or a state JSON file. The state's own "
                         "dimensions, position and zoom are kept, so your view does not "
                         "move; a layer whose name is already taken is renamed and reported. "
-                        "The layer flags reach the state's own layers too; --config applies "
-                        "only to the layers added. "
+                        "The layer flags reach the state's own layers too, and so do "
+                        "--config's layer sections (by path name, else by name), but not its "
+                        "[view]. "
                         "Implies --format url unless --format says otherwise. With nothing "
                         "to add, `gen --into` re-emits the state itself — a view file "
                         "straight to a link. Quote a URL "
@@ -375,9 +376,14 @@ def _emit(args, layers: list[dict], *, voxel=None, units=None, frame=None,
             clash = sorted(set(names) & set(others))
             if clash:
                 raise SystemExit(f"{a} and {b} both name {', '.join(clash)}")
-        # the config's hide and archive, for the layers added here (cmd_gen); the flags win
+        # the config's hide and archive (cmd_gen), and for an --into state's layer its
+        # hide = false and archive = false; the flags win
+        flag_hide, flag_archive = set(hide), set(archive)
         hide += [n for n in getattr(args, "config_hide", None) or [] if n not in show]
         archive += [n for n in getattr(args, "config_archive", None) or [] if n not in restore]
+        show += [n for n in getattr(args, "config_show", None) or [] if n not in flag_hide]
+        restore |= {n for n in getattr(args, "config_unarchive", None) or []
+                    if n not in flag_archive}
         for lyr in targets:
             if lyr.get("name") in hide:
                 lyr["visible"] = False
@@ -406,7 +412,7 @@ def _emit(args, layers: list[dict], *, voxel=None, units=None, frame=None,
         )
         if into and fmt == "url" and _is_cloud_state(into) and not getattr(args, "expand",
                                                                             False):
-            changed = (bool(layers or hide or show or archive or unarchive or modified)
+            changed = (bool(layers or hide or show or archive or restore or modified)
                        or any(v is not None for v in shaping.values()))
             if changed:
                 raise SystemExit(
@@ -424,7 +430,7 @@ def _emit(args, layers: list[dict], *, voxel=None, units=None, frame=None,
             print(f"added {len(layers)} layer(s) to {len(base.get('layers') or [])} "
                   f"already in {into if '#!' not in into else 'the given URL'}"
                   + ("" if layers else " — changing its layers"
-                     if modified or hide or show or archive or unarchive
+                     if modified or hide or show or archive or restore
                      else " — re-emitting it as is"),
                   file=err)
             print(f"  kept the existing dimensions, position and zoom", file=err)
@@ -834,6 +840,26 @@ def _listed_segments(volume: str) -> list[int]:
     return [int(i) for i in doc["inline"]["ids"]]
 
 
+def _select_listed(site: dict, matched: dict[str, dict]) -> None:
+    """The config's ``all_segments = true`` on a layer of the --into state: every id its
+    volume's segment_properties lists joins its selection."""
+    from neu_vol.retry import with_retry
+
+    from .sources import layer_volume
+
+    for n, lyr in matched.items():
+        if not site["layers"][n].get("all_segments") or lyr.get("type") != "segmentation":
+            continue
+        volume = layer_volume(lyr)
+        if volume is None:
+            raise SystemExit(f"config [layer.{n}] all_segments: {lyr.get('name')!r} does not "
+                             f"read a precomputed volume, so it has no segment properties")
+        ids = with_retry(lambda: _listed_segments(volume), label=f"{volume} segment ids")
+        have = [str(s) for s in lyr.get("segments") or []]
+        seen = set(have)
+        lyr["segments"] = have + [str(i) for i in ids if str(i) not in seen]
+
+
 def _seg_display(args, layers: list[dict]) -> None:
     """Apply ``--silhouette`` / ``--opacity-2d`` / ``--opacity-3d`` / ``--color`` /
     ``--no-pick`` to the named layers."""
@@ -899,11 +925,13 @@ def _view_defaults(args, view: dict, names: set[str]) -> None:
     args.projection_orientation = view.get("projection_orientation")
 
 
-def _color_by(args, site: dict, layers: list[dict], new: set[str], *, file) -> None:
+def _color_by(args, site: dict, layers: list[dict], new: set[str], *, file,
+              matched: dict[str, dict] | None = None) -> None:
     """Apply ``--color-by`` (or the config's ``color_by``) as each layer's segmentColors.
 
-    The flag may name any segmentation layer in ``layers``; the config only the ``new``
-    ones. Each layer's volume is read back from its source.
+    The flag may name any segmentation layer in ``layers``; the config the ``new`` ones and
+    the ``matched`` layers of the --into state. Each layer's volume is read back from its
+    source.
     """
     from neu_vol.segment_properties import SegmentPropertiesProblem, read_segment_properties
 
@@ -913,6 +941,9 @@ def _color_by(args, site: dict, layers: list[dict], new: set[str], *, file) -> N
     by_name = {lyr.get("name"): lyr for lyr in layers if lyr.get("type") == "segmentation"}
     wanted = {n: s["color_by"] for n, s in site["layers"].items()
               if s.get("color_by") and n in new and n in by_name}
+    for n, lyr in (matched or {}).items():
+        if site["layers"][n].get("color_by") and lyr.get("type") == "segmentation":
+            wanted[lyr["name"]] = site["layers"][n]["color_by"]
     for value in args.color_by or []:
         name, sep, keys = value.partition("=")
         if not sep or not name or not keys.strip():
@@ -977,11 +1008,15 @@ def _color_table(path: str | None) -> dict | None:
         raise SystemExit(f"--color-table {path}: not JSON ({e})") from None
 
 
-def _renames(args, site: dict, layers: list[dict], new: set[str]) -> dict[str, str]:
+def _renames(args, site: dict, layers: list[dict], new: set[str],
+             matched: dict[str, dict] | None = None) -> dict[str, str]:
     """``--rename`` and the config's ``name``, as ``{name: new name}``. The flag may name
-    any layer in ``layers`` and wins; the config only the ``new`` ones."""
+    any layer in ``layers`` and wins; the config the ``new`` ones and the ``matched`` layers
+    of the --into state (:func:`neu_glance.config.match_layers`)."""
     names = [lyr.get("name") for lyr in layers]
     out = {n: s["name"] for n, s in site["layers"].items() if s.get("name") and n in new}
+    out.update({lyr["name"]: site["layers"][n]["name"] for n, lyr in (matched or {}).items()
+                if site["layers"][n].get("name")})
     for value in args.rename or []:
         name, sep, to = value.rpartition("=")
         if not sep or not name or not to.strip():
@@ -998,8 +1033,8 @@ def cmd_gen(args) -> int:
     """A viewer state from volumes, annotation sources and layer files."""
     from .shaders import ShaderProblem
     from .sources import (SourceProblem, annotation_layer, annotation_source_extent,
-                          annotation_source_voxel_size, end_layers, volume_extent,
-                          volume_layer)
+                          annotation_source_voxel_size, end_layers, layer_has_channels,
+                          volume_extent, volume_layer)
     from .state import (StateProblem, annotation_extent, load_layer, ordered, rename_layers,
                         unique_names)
 
@@ -1079,12 +1114,19 @@ def cmd_gen(args) -> int:
         clashing = [lyr for lyr in existing
                     if not (args.replace and lyr.get("name") in incoming)]
         config_notes = unique_names(clashing, layers)
-        # The config is defaults for the layers added here; a saved state's own layers and
-        # view are left as they are, though a link may name one of its layers.
+        # A section reaches an added layer by its name, else a layer of the --into state by
+        # path name or name (the one an added layer replaces is the added one's). The saved
+        # state keeps its view.
+        added = {lyr["name"] for lyr in layers}
+        matched = (_config.match_layers([n for n in site["layers"] if n not in added],
+                                        clashing) if base else {})
+        multi = [lyr["name"] for lyr in multichannel]
+        multi += [n for n, lyr in matched.items() if lyr.get("type") == "image"
+                  and {"shader", "segmentDefaultColor"} & set(site["layers"][n])
+                  and layer_has_channels(lyr)]
         config_notes += _config.apply({**site, "view": {}} if base else site, layers,
-                                      kept=[lyr.get("name") for lyr in existing],
-                                      context=existing,
-                                      multichannel=[lyr["name"] for lyr in multichannel])
+                                      existing=matched, context=existing, multichannel=multi)
+        _select_listed(site, matched)
     except (SourceProblem, ShaderProblem, StateProblem, ValueError,
             json.JSONDecodeError) as e:
         raise SystemExit(str(e)) from None
@@ -1102,6 +1144,13 @@ def cmd_gen(args) -> int:
     args.config_hide = [n for n, s in site["layers"].items() if s.get("hide") and n in new]
     args.config_archive = [n for n, s in site["layers"].items()
                            if s.get("archive") and n in new]
+    # a layer of the --into state: false shows or restores it, as it may be off or archived
+    args.config_show, args.config_unarchive = [], []
+    for n, lyr in matched.items():
+        for key, on, off in (("hide", args.config_hide, args.config_show),
+                             ("archive", args.config_archive, args.config_unarchive)):
+            if site["layers"][n].get(key) is not None:
+                (on if site["layers"][n][key] else off).append(lyr["name"])
     if base and site["view"]:
         config_notes.append("config [view] not applied: --into keeps the state's view")
     else:
@@ -1138,15 +1187,16 @@ def cmd_gen(args) -> int:
         print(f"  display defaults from {args.config}", file=err)
     for note in config_notes:
         print(f"  {note}", file=err)
-    _color_by(args, site, targets, new, file=err)
+    _color_by(args, site, targets, new, file=err, matched=matched)
     # Last, so every flag and config section above named the layers by their paths.
-    renames = _renames(args, site, targets, new)
+    renames = _renames(args, site, targets, new, matched)
     try:
         for note in rename_layers(targets, renames):
             print(f"  {note}", file=err)
     except StateProblem as e:
         raise SystemExit(str(e)) from None
-    for flag in ("hide", "show", "archive", "unarchive", "config_hide", "config_archive"):
+    for flag in ("hide", "show", "archive", "unarchive", "config_hide", "config_archive",
+                 "config_show", "config_unarchive"):
         setattr(args, flag, [renames.get(h, h) for h in getattr(args, flag) or []])
     args.select = renames.get(args.select, args.select)
     selected = (base or {}).get("selectedLayer")

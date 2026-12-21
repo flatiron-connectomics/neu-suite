@@ -50,6 +50,13 @@ else is applied, so the other sections, ``[view] select`` and the flags keep usi
 name. A ``[layer.NAME]`` the state has no layer for is reported, not refused: one site file
 serves many states. An unknown key is refused, since neuroglancer ignores what it does not know.
 
+With ``gen --into`` the sections reach the saved state's own layers as well as the ones
+added, by path name too (a layer reading ``…/em_v3.zarr`` and shown as ``EM`` is
+``[layer."em_v3.zarr"]``), else by the name it shows: so a file of a scene's differences
+from a base state applies to that state. There ``hide = false`` shows a layer and
+``archive = false`` restores it; ``all_segments = true`` adds every listed id to its
+selection (``false`` leaves it). ``[view]`` is not applied: the state keeps its view.
+
 ``link`` makes two segmentation layers show the same segments: select a body in one and it
 is shown in the other. A volume whose labels are another's ids — organelles labelled with
 the neuron containing them — linked to that volume shows the selected neurons' organelles.
@@ -285,23 +292,54 @@ def _image_display(layer: dict, display: dict, name: str, multichannel: bool) ->
         layer["shaderControls"] = {**(layer.get("shaderControls") or {}), control: color}
 
 
+def path_name(layer: Mapping[str, Any]) -> str | None:
+    """The last component of the location a layer reads, whatever its scheme
+    (``precomputed://s3://b/v``, ``zarr://s3://b/v.zarr``, ``s3://b/v|zarr2:``): the name
+    ``gen`` gives a layer it adds, so the name a config section uses."""
+    source = layer.get("source")
+    if isinstance(source, list):
+        source = source[0] if source else None
+    if isinstance(source, Mapping):
+        source = source.get("url")
+    if not isinstance(source, str):
+        return None
+    tail = source.partition("|")[0].rstrip("/").rsplit("/", 1)[-1]
+    return tail or None
+
+
+def match_layers(sections: Sequence[str], layers: Sequence[dict]) -> dict[str, dict]:
+    """The layer of ``layers`` (a saved state's) each section names: the one layer whose
+    :func:`path_name` it is, else the layer of that name. A section naming neither is left
+    out, as is one naming several layers by path and none by name."""
+    out: dict[str, dict] = {}
+    for name in sections:
+        by_path = [lyr for lyr in layers if path_name(lyr) == name]
+        by_name = [lyr for lyr in layers if lyr.get("name") == name]
+        if len(by_path) == 1:
+            out[name] = by_path[0]
+        elif by_name:
+            out[name] = by_name[0]
+    return out
+
+
 def apply(config: Mapping[str, Any], layers: list[dict], *,
-          kept: Sequence[str] = (), context: Sequence[dict] = (),
+          existing: Mapping[str, dict] | None = None, context: Sequence[dict] = (),
           multichannel: Sequence[str] = ()) -> list[str]:
     """Apply ``[annotations]`` and ``[layer.*]`` display settings in place. Returns notes.
 
-    ``hide``, ``all_segments``, ``color_by`` and ``name`` are not applied here: the caller
-    merges them with its flags, ``color_by`` reads the layer's segment properties, and
-    ``name`` comes last. ``kept`` names
-    layers of a state being added to, which a section naming them leaves as they are.
-    ``context`` is that state's layers, which a ``link`` may name as well as ``layers``.
-    ``multichannel`` names the image layers whose volume has a channel axis, for checking a
-    ``shader`` reads the channels there are.
+    ``hide``, ``archive``, ``all_segments``, ``color_by`` and ``name`` are not applied here:
+    the caller merges them with its flags, ``color_by`` reads the layer's segment properties,
+    and ``name`` comes last. ``layers`` are named by their paths; ``existing`` maps a
+    section to a layer of a state being added to (:func:`match_layers`), which it reaches
+    when no layer of ``layers`` has its name. ``context`` is that state's layers, which a
+    ``link`` may name, by name or path, as well as ``layers``. ``multichannel`` names the
+    image layers whose volume has a channel axis, for checking a ``shader`` reads the
+    channels there are. ``[annotations.shader_controls]`` reaches ``layers`` only.
     """
     notes: list[str] = []
     by_name = {lyr["name"]: lyr for lyr in layers}
-    linkable = {**{lyr.get("name"): lyr for lyr in context if isinstance(lyr, dict)}, **by_name}
-    untouched = []
+    existing = existing or {}
+    others = [lyr for lyr in context if isinstance(lyr, dict)]
 
     controls = config.get("shader_controls") or {}
     if controls:
@@ -318,10 +356,7 @@ def apply(config: Mapping[str, Any], layers: list[dict], *,
             lyr["shaderControls"] = {**controls, **(lyr.get("shaderControls") or {})}
 
     for name, settings in (config.get("layers") or {}).items():
-        layer = by_name.get(name)
-        if layer is None and name in kept:
-            untouched.append(name)
-            continue
+        layer = by_name.get(name) or existing.get(name)
         if layer is None:
             notes.append(f"config [layer.{name}]: no such layer in this state, skipped")
             continue
@@ -344,7 +379,7 @@ def apply(config: Mapping[str, Any], layers: list[dict], *,
                 _set_subsource(layer, key, display.pop(key), name)
         target = display.get("linkedSegmentationGroup")
         if target is not None:
-            other = linkable.get(target)
+            other = by_name.get(target) or match_layers([target], others).get(target)
             if other is None:
                 notes.append(f"config [layer.{name}] link: no layer {target!r} in this state, "
                              f"so it is not linked")
@@ -353,10 +388,11 @@ def apply(config: Mapping[str, Any], layers: list[dict], *,
             elif other["type"] != "segmentation":
                 raise ConfigProblem(f"config [layer.{name}] link names {target!r}, a "
                                     f"{other['type']} layer; only segmentation layers link")
+            else:   # the layer as the state names it
+                display["linkedSegmentationGroup"] = other["name"]
+                if display.get("linkedSegmentationColorGroup") == target:
+                    display["linkedSegmentationColorGroup"] = other["name"]
         layer.update(display)
-    if untouched:
-        notes.append(f"config left the --into state's own layers as they are: "
-                     f"{', '.join(untouched)}")
     view = config.get("view") or {}
     if view.get("select") and view["select"] not in by_name:
         notes.append(f"config [view] select {view['select']!r}: no such layer in this state, "

@@ -131,6 +131,32 @@ def volume_layer(volume: str, *, kind: str | None = None, name: str | None = Non
 
 
 @_quiet
+@_quiet
+def layer_has_channels(layer: Mapping[str, Any]) -> bool:
+    """Whether the volume an image layer of a saved state reads has a channel axis, from
+    its metadata (read with retry). Refuses a source that is not one of ``gen``'s."""
+    from neu_vol.detect import detect_backend
+    from neu_vol.retry import with_retry
+    from neu_vol.source_metadata import read_source_metadata
+
+    source = layer.get("source")
+    if isinstance(source, Mapping):
+        source = source.get("url")
+    scheme, sep, volume = str(source).partition("://")
+    if not sep or scheme not in set(_scheme_map().values()) or "|" in volume:
+        raise SourceProblem(f"layer {layer.get('name')!r}: its source {source!r} is not a "
+                            f"volume gen writes, so its channels are unknown")
+
+    def read():
+        fmt = detect_backend(volume)
+        return read_source_metadata({"backend": fmt, "path": volume}) if fmt else None
+
+    meta = with_retry(read, label=f"{volume} metadata")
+    if not meta:
+        raise SourceProblem(f"layer {layer.get('name')!r}: no volume found at {volume}")
+    return bool(meta.get("has_channels"))
+
+
 def layer_volume(layer: Mapping[str, Any]) -> str | None:
     """The precomputed volume a state's layer reads, as a location: the ``source`` without
     neuroglancer's scheme (``precomputed://s3://b/v`` or ``s3://b/v|neuroglancer-precomputed:``

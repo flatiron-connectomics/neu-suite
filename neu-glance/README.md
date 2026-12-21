@@ -134,11 +134,21 @@ neu-glance gen --into s3://my-bucket/states/v1.json --color-by seg=group \
     --format state --out s3://my-bucket/states/v1-by-group.json
 ```
 
-`--color-by` reads the layer's segment properties from its source. A `--config` applies only
-to the layers the call adds: its `[layer.NAME]` sections and `[view]` leave a saved state's
-layers and view as they are, and say so. Two parts reach the saved state's layers anyway: a
-`link` may name one of them, and `order` puts each added layer after the nearest layer it
-lists earlier that the state has.
+`--color-by` reads the layer's segment properties from its source. A `--config`'s
+`[layer.NAME]` sections reach the saved state's layers as well as the ones added, so a scene
+can be kept as a small file of its differences from a base state:
+
+```bash
+neu-glance gen --into s3://my-bucket/states/v1.json --config scene.toml \
+    --format state --out s3://my-bucket/states/v1-scene.json
+```
+
+A section names a saved layer by its path's name, as it would an added one, so
+`[layer."em.zarr"]` still finds the layer shown as `EM`; a section no layer's path matches
+finds the layer of that name. There `hide = false` switches a layer on, `archive = false`
+restores it from the layer list, and `all_segments = true` adds every listed segment to its
+selection. `[view]` is not applied: the state keeps its view, and says so. `order` puts each
+added layer after the nearest layer it lists earlier that the state has.
 
 With nothing to add, `gen --into` re-emits the state. For a state file on `s3://` or `gs://`
 the link then **names the file** (`<viewer>/#!s3://bucket/states/v1.json`) and the viewer
