@@ -131,7 +131,6 @@ def volume_layer(volume: str, *, kind: str | None = None, name: str | None = Non
 
 
 @_quiet
-@_quiet
 def layer_has_channels(layer: Mapping[str, Any]) -> bool:
     """Whether the volume an image layer of a saved state reads has a channel axis, from
     its metadata (read with retry). Refuses a source that is not one of ``gen``'s."""
