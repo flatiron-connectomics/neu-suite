@@ -74,6 +74,7 @@ import time
 
 from blockrun import bundled_configs, load_config
 
+from neu_morpho.config import MeshConfig
 from neu_morpho.metrics_db import MetricsDB
 from neu_morpho.roi import parse_roi
 from neu_vol import describe_scales as describe
@@ -146,6 +147,10 @@ def _add_run_args(p) -> None:
                         "decimated; seamless across blocks. Each pass shrinks a surface "
                         "slightly (2 passes: 3%% of the radius of a 3-voxel-wide tube) and "
                         "widens the halo each block is read with by one voxel (default 0)")
+    p.add_argument("--decimation", type=float, default=MeshConfig.decimation_fraction,
+                   metavar="FRACTION",
+                   help="fraction of each block's mesh faces kept after smoothing; 1 keeps "
+                        "every face (default %(default)s)")
     p.add_argument("--dust-area", type=float, default=0.0, metavar="NM2",
                    help="drop a body's disconnected mesh components smaller than this "
                         "area, never its largest (default 0, keep all; 5e4 nm² is a ~125 nm "
@@ -727,6 +732,7 @@ def _main(args) -> int:
             metrics_db=not args.no_metrics_db, seg_encoding=args.seg_encoding,
             max_consecutive_failures=args.max_consecutive_failures,
             resume=not args.no_resume, mesh_smoothing=args.smoothing,
+            mesh_decimation=args.decimation,
             mesh_dust_area_nm2=args.dust_area, mesh_drop_cavities=args.drop_cavities)
     except ValueError as e:
         raise SystemExit(str(e)) from None

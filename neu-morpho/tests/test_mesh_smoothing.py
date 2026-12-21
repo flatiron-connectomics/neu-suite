@@ -1,4 +1,4 @@
-"""Mesh smoothing: before decimation, recorded in the plan, seamless across blocks."""
+"""Mesh smoothing and decimation: smoothing first, both recorded in the plan."""
 
 import json
 
@@ -87,3 +87,46 @@ def test_the_cli_passes_smoothing_to_the_plan(tmp_path, monkeypatch):
                      "--occupancy-scale", "-1", "--no-metrics-db", "--serial",
                      "--smoothing", "4"]) == 0
     assert seen == {"s": 4}
+
+
+def test_the_plan_carries_decimation_to_the_blocks(tmp_path, monkeypatch):
+    import neu_morpho.ops as ops
+
+    seen = {}
+    real = ops.meshify
+    src = _volume(tmp_path)
+    one = pipeline.plan(src, src, work_dir=str(tmp_path / "work"), stages=("mesh",),
+                        mesh_scale=0, occupancy_scale=-1, metrics_db=False,
+                        mesh_decimation=0.5, block=(16, 16, 16))
+    assert one.mesh_decimation == 0.5
+    monkeypatch.setattr(ops, "meshify",
+                        lambda spec, out, cfg, **kw: seen.update(d=cfg.decimation_fraction)
+                        or real(spec, out, cfg, **kw))
+    pipeline.run(one)
+    assert seen == {"d": 0.5}
+    plan = json.loads((tmp_path / "work" / "run_plan.json").read_text())
+    assert plan["stages"]["mesh"]["mesh_decimation"] == 0.5
+
+
+def test_more_decimation_keeps_fewer_faces():
+    faces = {d: len(mesh_block(_ball(), MeshConfig(mesh_scale=0, block_shape=(32, 32, 32),
+                                                   decimation_fraction=d),
+                               voxel_size_zyx=(8, 8, 8))[1].faces)
+             for d in (0.1, 1.0)}
+    assert faces[0.1] < faces[1.0]
+
+
+def test_the_cli_passes_decimation_to_the_plan(tmp_path, monkeypatch):
+    from neu_morpho import cli
+
+    seen = {}
+    monkeypatch.setattr(pipeline, "run", lambda p, **kw: seen.update(d=p.mesh_decimation) or
+                        {"n_failed_bodies": 0})
+    src = _volume(tmp_path)
+    args = ["run", "--src", src, "--dst", src, "--work-dir", str(tmp_path / "w"),
+            "--stages", "mesh", "--mesh-scale", "0", "--block", "32,32,32",
+            "--occupancy-scale", "-1", "--no-metrics-db", "--serial"]
+    assert cli.main(args + ["--decimation", "0.4"]) == 0
+    assert seen == {"d": 0.4}
+    assert cli.main(args) == 0
+    assert seen == {"d": MeshConfig.decimation_fraction}

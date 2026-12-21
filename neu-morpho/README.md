@@ -38,6 +38,10 @@ a threshold can be checked against synapse positions; the run summary totals it.
 cleanups are stage-2 settings, so changing them needs the `assemble` phase redone
 (`--no-resume`).
 
+Each block's mesh is then decimated to `--decimation` of its faces (default 0.1). That
+suits neurons at their usual mesh scale; a surface with fine detail at the voxel size,
+such as the bristles on a head, keeps it at a larger fraction (0.3–0.5) or at 1.
+
 ## Environment
 
 One conda environment covers this repo and the two below it, each installed

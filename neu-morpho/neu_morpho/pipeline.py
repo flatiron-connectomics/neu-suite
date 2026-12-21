@@ -39,6 +39,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, Mapping, Sequence
 
+from .config import MeshConfig
+
 log = logging.getLogger("neu-morpho")
 
 #: Above this many indexed bodies, an unfiltered mesh/skel run logs a warning.
@@ -94,6 +96,7 @@ class Plan:
     resume: bool
     extra: dict                             #: recorded in run_plan.json as-is
     mesh_smoothing: int = 0                 #: Laplacian passes per mesh block
+    mesh_decimation: float = MeshConfig.decimation_fraction  #: faces kept per mesh block
     mesh_dust_area_nm2: float = 0.0         #: stage-2 dust threshold (0 = keep all)
     mesh_drop_cavities: bool = False        #: stage-2: drop enclosed inward-facing shells
 
@@ -144,7 +147,9 @@ def plan(src: str, dst: str, *, work_dir: str | None = None,
          limit_bodies: int | None = None, metrics_db: bool = True,
          seg_encoding: str = "compressed_segmentation",
          max_consecutive_failures: int = 10, resume: bool = True,
-         mesh_smoothing: int = 0, mesh_dust_area_nm2: float = 0.0,
+         mesh_smoothing: int = 0,
+         mesh_decimation: float = MeshConfig.decimation_fraction,
+         mesh_dust_area_nm2: float = 0.0,
          mesh_drop_cavities: bool = False,
          extra: Mapping[str, Any] | None = None) -> Plan:
     """Resolve and check a run against ``src``'s pyramid; logs the plan. Writes nothing.
@@ -158,6 +163,7 @@ def plan(src: str, dst: str, *, work_dir: str | None = None,
     runs (see the module docstring), each with its scale index; ``extra`` is recorded
     in ``run_plan.json``. ``mesh_smoothing`` is Laplacian passes on each block's mesh
     before decimation (each pass widens the halo the block is read with by one voxel).
+    ``mesh_decimation`` is the fraction of each block's faces kept (1 keeps them all).
     ``mesh_dust_area_nm2`` and ``mesh_drop_cavities`` are the assembled body's cleanup
     (``mesh.clean_mesh``). All three are off by default; a run that wants them says so
     in its command, which the run record keeps.
@@ -258,6 +264,7 @@ def plan(src: str, dst: str, *, work_dir: str | None = None,
              limit_bodies=limit_bodies, metrics_db=metrics_db,
              seg_encoding=seg_encoding, max_consecutive_failures=max_consecutive_failures,
              resume=resume, extra=dict(extra or {}), mesh_smoothing=int(mesh_smoothing),
+             mesh_decimation=float(mesh_decimation),
              mesh_dust_area_nm2=float(mesh_dust_area_nm2),
              mesh_drop_cavities=bool(mesh_drop_cavities))
 
@@ -297,6 +304,7 @@ def _run_plan(p: Plan, command: str, run_id: str, started: datetime) -> dict:
         "allowlist": p.allowlist, "min_voxels": p.min_voxels,
         "limit_bodies": p.limit_bodies, "resume": p.resume,
         "mesh_smoothing": p.mesh_smoothing,
+        "mesh_decimation": p.mesh_decimation,
         "mesh_dust_area_nm2": p.mesh_dust_area_nm2,
         "mesh_drop_cavities": p.mesh_drop_cavities,
         "scales": {k: s.index for k, s in p.scales.items() if k in p.stages},
@@ -364,7 +372,7 @@ def _run_stages(p: Plan, client: Any, runners: Mapping[str, StageRunner],
     each finishes, so an abort still leaves the finished ones."""
     from neu_vol import scale_spec
 
-    from .config import MeshConfig, OutputConfig
+    from .config import OutputConfig
     from .metrics_db import MetricsDB
     from .ops import export_roi_seg, index_segments, meshify
     from .ops.export_roi_seg import scale_cost
@@ -437,6 +445,7 @@ def _run_stages(p: Plan, client: Any, runners: Mapping[str, StageRunner],
             scale_spec(src, mesh_s.index), out,
             MeshConfig(mesh_scale=mesh_s.index, block_shape=p.block,
                        smoothing_iterations=p.mesh_smoothing,
+                       decimation_fraction=p.mesh_decimation,
                        dust_area_nm2=p.mesh_dust_area_nm2,
                        drop_cavities=p.mesh_drop_cavities),
             mesh_voxel_size=mesh_s.voxel_size, mesh_origin_nm=mesh_s.frame.origin_nm,
