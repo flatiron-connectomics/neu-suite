@@ -1,5 +1,7 @@
 """Writing tables out: dtype fidelity, the kvstore rule, and the provenance record."""
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -69,7 +71,7 @@ def test_a_failed_provenance_write_does_not_lose_the_tables(tmp_path, frame, cap
     io.write_table(frame, out, "points")
     with caplog.at_level("WARNING"):
         io.write_provenance("s3://definitely-not-a-real-bucket-xyz/p", {"a": 1})
-    assert "where they came from" in caplog.text
+    assert "where it came from" in caplog.text
     assert len(io.read_table(out, "points")) == 2
 
 
@@ -105,3 +107,21 @@ def test_round_trip_of_a_real_points_table(tmp_path):
     io.write_table(rels, out, "relationships")
     assert io.read_table(out, "points")["conf"].iloc[0] == pytest.approx(0.9)
     assert io.read_table(out, "relationships")["rel"].iloc[0] == "PreSynTo"
+
+
+def test_a_table_on_an_object_store_embeds_a_publishable_record(frame, monkeypatch):
+    import io as _io
+
+    import pyarrow.parquet as pq
+    from neu_vol import location
+
+    written = {}
+    monkeypatch.setattr(location, "write_bytes",
+                        lambda dst, data, key: written.update({key: data}))
+    record = {"source": {"url": "dvid://dvid.example.org/abc/labels", "uuid": "abc"},
+              "run": {"table": "/home/someone/work/segprops.parquet"}}
+    io.write_table(frame, "s3://my-bucket/t", "points", metadata=record)
+    meta = pq.read_schema(_io.BytesIO(written["points.parquet"])).metadata
+    embedded = json.loads(meta[io.METADATA_KEY])
+    assert embedded["source"] == {"url": "dvid://<host>/abc/labels", "uuid": "abc"}
+    assert embedded["run"]["table"] == "segprops.parquet"

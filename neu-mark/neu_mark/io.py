@@ -95,9 +95,13 @@ def _warn_csv(df) -> None:
 
 def write_table(df, dst: str, name: str, *, fmt: str = "parquet",
                 metadata: Mapping[str, Any] | None = None) -> str:
-    """Serialise ``df`` and write it under ``dst``. Returns the key written."""
-    from neu_vol.location import write_bytes
+    """Serialise ``df`` and write it under ``dst``. Returns the key written. ``metadata``
+    is embedded :func:`~neu_vol.ops.provenance.publishable` at an object store."""
+    from neu_vol.location import is_local, write_bytes
+    from neu_vol.ops.provenance import publishable
 
+    if metadata is not None and not is_local(dst):
+        metadata = publishable(metadata)
     key = table_name(name, fmt)
     write_bytes(dst, _to_bytes(df, fmt, metadata), key)
     logger.info("wrote %s (%d rows) to %s", key, len(df), str(dst).rstrip("/"))
@@ -164,13 +168,9 @@ def read_embedded_provenance(src: str, name: str) -> dict | None:
 
 def write_provenance(dst: str, record: Mapping[str, Any], *,
                      name: str = "provenance") -> None:
-    """Write ``<name>.json`` beside the tables (csv and feather cannot embed it). A failure
-    is logged, not raised. The record shape is neu-vol's ``ops/provenance.py``."""
-    from neu_vol.location import write_json
+    """Write ``<name>.json`` beside the tables (csv and feather cannot embed it), through
+    neu-vol's :func:`~neu_vol.ops.provenance.write`: publishable at an object store, and a
+    failure is logged, not raised."""
+    from neu_vol.ops import provenance
 
-    try:
-        write_json(dst, dict(record), f"{name}.json")
-    except Exception as exc:                                    # noqa: BLE001
-        logger.warning("could not write %s.json at %s (%s: %s). The tables are fine; "
-                       "only the record of where they came from is missing.",
-                       name, dst, type(exc).__name__, exc)
+    provenance.write(dst, record, f"{name}.json")

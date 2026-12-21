@@ -645,7 +645,8 @@ def build(src: str, spec_path: str, like: str, dst: str, *, layers: Sequence[str
 
     Each layer is ``<dst>/<layer>``, a precomputed segmentation linked to its
     ``segment_properties``; ``<dst>/rois.json`` records the ids, the overlaps and the
-    node. ``dry_run`` resolves everything and writes nothing.
+    node (with no server host or local path at an object store). ``dry_run`` resolves
+    everything and writes nothing.
     """
     import tempfile
 
@@ -714,5 +715,7 @@ def build(src: str, spec_path: str, like: str, dst: str, *, layers: Sequence[str
             logger.warning("%s/rois.json was written on a different grid; it now records "
                            "only %s", dst, ", ".join(sorted(report["layers"])))
     if not dry_run:
-        location.write_json(dst, record, "rois.json")
+        from neu_vol.ops import provenance
+
+        provenance.write(dst, record, "rois.json")     # publishable at an object store
     return record

@@ -6,11 +6,18 @@ Written for every source. For DVID it records the resolved node: a branch ref li
 A sidecar rather than a field in ``info`` or the OME attributes, which viewers and
 validators read and may reject. Written through ``location``, so local or object store,
 and **after** the data, so a run that died half way leaves no record.
+
+An object store is where data is published, so a record written there is
+:func:`publishable`: no server host, no local filesystem path. The whole record goes to
+``$NEU_PROGRESS_DIR`` beside the run's manifests, when that is set (neu-recipe sets it).
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+import re
 from typing import Any, Mapping
 
 logger = logging.getLogger(__name__)
@@ -68,17 +75,61 @@ def build_record(*, src_spec: Mapping[str, Any], dst: str, **run: Any) -> dict[s
     }
 
 
-def write(dst: str, record: Mapping[str, Any]) -> None:
-    """Write ``provenance.json`` at ``dst``. Never fails the run.
+#: A DVID or http(s) server's host, which :func:`publishable` replaces with ``<host>``.
+_HOST = re.compile(r"\b(dvid|https?)://[^/\s\"']+")
+#: An absolute filesystem path of two or more components, which it shortens to the last.
+#: Not one inside a URL (``s3://b/a/c``): a path there follows ``:``, ``/``, a letter or
+#: the ``<host>`` put in place of a server.
+_LOCAL_PATH = re.compile(r"(?<![\w:/.~>-])/(?:[^/\s\"']+/)+([^/\s\"']+)")
+#: Keys whose string values are kept as they are: a DVID record's bare host goes, and a
+#: file's verbatim text and an HDF5 dataset's path inside its file are not locations.
+_DROP_KEYS = {"server"}
+_VERBATIM_KEYS = {"text", "dataset"}
 
-    The data is already written, so a failure here is logged, not raised.
+
+def publishable(record: Any) -> Any:
+    """``record`` as it may be published: every DVID or http(s) server host becomes
+    ``<host>`` (a ``server`` field too), and every local filesystem path its last
+    component. A DVID source keeps its node uuid and instance, so the record still says
+    what was read; the server is the volume library's to know."""
+    def clean(value: Any, key: str | None = None) -> Any:
+        if isinstance(value, Mapping):
+            return {k: clean(v, k) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [clean(v, key) for v in value]
+        if not isinstance(value, str) or key in _VERBATIM_KEYS:
+            return value
+        if key in _DROP_KEYS:
+            return "<host>"
+        value = _HOST.sub(lambda m: f"{m.group(1)}://<host>", value)
+        return _LOCAL_PATH.sub(r"\1", value)
+    return clean(record)
+
+
+def write(dst: str, record: Mapping[str, Any], filename: str = FILENAME) -> None:
+    """Write ``record`` as ``<dst>/<filename>``. Never fails the run.
+
+    At an object store it is written :func:`publishable`, and the whole record is kept
+    in ``$NEU_PROGRESS_DIR`` (when set) as ``<name>.<digest>.<filename>``. The data is
+    already written, so a failure here is logged, not raised.
     """
-    from ..location import write_json
+    from ..location import PROGRESS_DIR_ENV, is_local, remote_record_name, write_json
 
+    remote = not is_local(dst)
     try:
-        write_json(dst, dict(record), FILENAME)
-        logger.info("provenance written to %s/%s", str(dst).rstrip("/"), FILENAME)
+        write_json(dst, publishable(record) if remote else dict(record), filename)
+        logger.info("%s written to %s/%s", filename, str(dst).rstrip("/"), filename)
     except Exception as exc:                                  # noqa: BLE001
         logger.warning("could not write %s at %s (%s: %s). The data is fine; only the "
                        "record of where it came from is missing.",
-                       FILENAME, dst, type(exc).__name__, exc)
+                       filename, dst, type(exc).__name__, exc)
+    directory = os.environ.get(PROGRESS_DIR_ENV)
+    if remote and directory:
+        path = os.path.join(directory, remote_record_name(dst, filename))
+        try:
+            os.makedirs(directory, exist_ok=True)
+            with open(path, "w") as f:
+                json.dump(dict(record), f, indent=2, default=str)
+            logger.info("the whole record, hosts and paths included, kept at %s", path)
+        except OSError as exc:
+            logger.warning("could not keep the whole record at %s (%s)", path, exc)

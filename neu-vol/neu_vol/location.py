@@ -229,10 +229,18 @@ def default_progress_path(dst: str | Mapping[str, Any]) -> str:
     kv = to_kvstore(dst)
     if kv.get("driver") == "file":
         return kv["path"].rstrip("/") + ".progress.jsonl"
+    filename = remote_record_name(dst, "progress.jsonl")
+    directory = os.environ.get(PROGRESS_DIR_ENV)
+    return os.path.join(directory, filename) if directory else filename
+
+
+def remote_record_name(dst: str | Mapping[str, Any], suffix: str) -> str:
+    """A local file name for a record about a remote ``dst``: its last component, a digest
+    of the whole location (driver, bucket and path, trailing slash removed) and ``suffix``,
+    as in ``seg.4f2a91c7.progress.jsonl``."""
+    kv = to_kvstore(dst)
     path = str(kv.get("path", "")).rstrip("/")
     name = path.split("/")[-1] or str(kv.get("bucket", "volume"))
     identity = f"{kv.get('driver', '')}|{kv.get('bucket', '')}|{path}"
     digest = hashlib.blake2b(identity.encode(), digest_size=4).hexdigest()
-    filename = f"{name}.{digest}.progress.jsonl"
-    directory = os.environ.get(PROGRESS_DIR_ENV)
-    return os.path.join(directory, filename) if directory else filename
+    return f"{name}.{digest}.{suffix}"

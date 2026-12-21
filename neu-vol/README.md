@@ -347,6 +347,13 @@ enough; if your site disables that, use a shared `~/.aws/credentials` readable o
 worker nodes, or add the exports to the dask `job-script-prologue`. Never bake secrets
 into a config file.
 
+An object store is where data gets published, so the `provenance.json` written beside a
+volume there (and neu-mark's records) leaves out where the run happened: a DVID or http(s)
+server's host becomes `<host>` and a local path keeps only its last component
+(`neu_vol.ops.provenance.publishable`). The node uuid, instance and checksums stay. With
+`$NEU_PROGRESS_DIR` set, as neu-recipe sets it, the whole record is kept there too, named
+like the run's manifest.
+
 ## Resume & sparsity
 
 `resume=True` makes a run continue after an interruption via a **single-writer
