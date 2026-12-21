@@ -55,7 +55,8 @@ added, by path name too (a layer reading ``…/em_v3.zarr`` and shown as ``EM`` 
 ``[layer."em_v3.zarr"]``), else by the name it shows: so a file of a scene's differences
 from a base state applies to that state. There ``hide = false`` shows a layer and
 ``archive = false`` restores it; ``all_segments = true`` adds every listed id to its
-selection (``false`` leaves it). ``[view]`` is not applied: the state keeps its view.
+selection (``false`` leaves it). ``[view]`` replaces what it sets of the state's view, unless
+``gen --keep-view``; its ``select`` finds a saved layer the same way.
 
 ``link`` makes two segmentation layers show the same segments: select a body in one and it
 is shown in the other. A volume whose labels are another's ids — organelles labelled with
@@ -313,8 +314,8 @@ def match_layers(sections: Sequence[str], layers: Sequence[dict]) -> dict[str, d
     out, as is one naming several layers by path and none by name."""
     out: dict[str, dict] = {}
     for name in sections:
-        by_path = [lyr for lyr in layers if path_name(lyr) == name]
-        by_name = [lyr for lyr in layers if lyr.get("name") == name]
+        by_path = [layer for layer in layers if path_name(layer) == name]
+        by_name = [layer for layer in layers if layer.get("name") == name]
         if len(by_path) == 1:
             out[name] = by_path[0]
         elif by_name:
@@ -337,23 +338,23 @@ def apply(config: Mapping[str, Any], layers: list[dict], *,
     channels there are. ``[annotations.shader_controls]`` reaches ``layers`` only.
     """
     notes: list[str] = []
-    by_name = {lyr["name"]: lyr for lyr in layers}
+    by_name = {layer["name"]: layer for layer in layers}
     existing = existing or {}
-    others = [lyr for lyr in context if isinstance(lyr, dict)]
+    others = [layer for layer in context if isinstance(layer, dict)]
 
     controls = config.get("shader_controls") or {}
     if controls:
-        for lyr in layers:
-            if lyr["type"] != "annotation" or "shader" not in lyr:
+        for layer in layers:
+            if layer["type"] != "annotation" or "shader" not in layer:
                 continue
-            missing = sorted(set(controls) - shader_control_names(lyr["shader"]))
+            missing = sorted(set(controls) - shader_control_names(layer["shader"]))
             if missing:
                 raise ConfigProblem(
                     f"[annotations.shader_controls] sets {', '.join(missing)}, which the "
-                    f"shader of layer {lyr['name']!r} does not declare; neuroglancer would "
+                    f"shader of layer {layer['name']!r} does not declare; neuroglancer would "
                     f"ignore it. Its controls: "
-                    + ", ".join(sorted(shader_control_names(lyr["shader"]))))
-            lyr["shaderControls"] = {**controls, **(lyr.get("shaderControls") or {})}
+                    + ", ".join(sorted(shader_control_names(layer["shader"]))))
+            layer["shaderControls"] = {**controls, **(layer.get("shaderControls") or {})}
 
     for name, settings in (config.get("layers") or {}).items():
         layer = by_name.get(name) or existing.get(name)

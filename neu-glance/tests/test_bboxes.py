@@ -113,7 +113,7 @@ def test_a_state_is_loadable_and_carries_the_volume_layer(tmp_path, capsys):
     dst = _sparse(tmp_path, "vol", profile="local-neuroglancer")
     cli.main(["bboxes", dst, "--tighten-level", "1", "--format", "state"])
     state = json.loads(capsys.readouterr().out)
-    assert [lyr["type"] for lyr in state["layers"]] == ["segmentation", "annotation"]
+    assert [layer["type"] for layer in state["layers"]] == ["segmentation", "annotation"]
     assert state["layers"][0]["source"]["url"] == f"precomputed://{dst}"
     assert state["selectedLayer"]["layer"] == state["layers"][1]["name"]
     # the view opens on the data rather than at the origin of an empty frame

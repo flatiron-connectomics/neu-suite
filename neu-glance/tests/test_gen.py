@@ -254,7 +254,7 @@ def test_layers_are_ordered_image_then_segmentation_then_files(tmp_path, capsys)
     assert cli.cmd_gen(cli._parse_args(
         ["gen", "--seg", seg, "--image", img, "--layer", str(box)])) == 0
     state = parse_url(capsys.readouterr().out.strip())
-    assert [lyr["name"] for lyr in state["layers"]] == ["img", "seg", "boxes"]
+    assert [layer["name"] for layer in state["layers"]] == ["img", "seg", "boxes"]
 
 
 def test_segments_apply_to_the_seg_volumes_in_order(tmp_path, capsys):
@@ -264,7 +264,7 @@ def test_segments_apply_to_the_seg_volumes_in_order(tmp_path, capsys):
         ["gen", "--seg", a, "--segments", "1,2", "--seg", b,
          "--segments", "7"]))
     state = parse_url(capsys.readouterr().out.strip())
-    picked = {lyr["name"]: lyr.get("segments") for lyr in state["layers"]}
+    picked = {layer["name"]: layer.get("segments") for layer in state["layers"]}
     assert picked == {"a": ["1", "2"], "b": ["7"]}
 
 
@@ -319,7 +319,8 @@ def test_hide_adds_a_layer_switched_off(tmp_path, capsys):
     a = _volume(tmp_path, "a", kind="segmentation", dtype="uint64")
     b = _volume(tmp_path, "b", kind="segmentation", dtype="uint64")
     cli.cmd_gen(cli._parse_args(["gen", "--seg", a, "--seg", b, "--hide", "b"]))
-    layers = {lyr["name"]: lyr for lyr in parse_url(capsys.readouterr().out.strip())["layers"]}
+    state = parse_url(capsys.readouterr().out.strip())
+    layers = {layer["name"]: layer for layer in state["layers"]}
     assert layers["b"]["visible"] is False and "visible" not in layers["a"]
 
 
@@ -348,7 +349,8 @@ def test_all_segments_selects_what_the_properties_list(tmp_path, capsys):
     _with_properties(rois, [3, 1, 2])
     cli.cmd_gen(cli._parse_args(["gen", "--seg", a, "--seg", rois, "--segments", "",
                                  "--segments", "5", "--all-segments", "rois"]))
-    layers = {lyr["name"]: lyr for lyr in parse_url(capsys.readouterr().out.strip())["layers"]}
+    state = parse_url(capsys.readouterr().out.strip())
+    layers = {layer["name"]: layer for layer in state["layers"]}
     assert sorted(layers["rois"]["segments"], key=int) == ["1", "2", "3", "5"]
     assert "segments" not in layers["a"]
 
@@ -583,7 +585,8 @@ def test_seg_display_flags_set_one_layer_each(tmp_path, capsys):
     cli.cmd_gen(cli._parse_args(
         ["gen", "--seg", a, "--seg", b, "--silhouette", "a=5", "--opacity-2d", "a=0",
          "--opacity-3d", "b=0.4"]))
-    layers = {lyr["name"]: lyr for lyr in parse_url(capsys.readouterr().out.strip())["layers"]}
+    state = parse_url(capsys.readouterr().out.strip())
+    layers = {layer["name"]: layer for layer in state["layers"]}
     assert layers["a"]["meshSilhouetteRendering"] == 5.0
     assert layers["a"]["selectedAlpha"] == 0.0
     assert "objectAlpha" not in layers["a"]
@@ -622,7 +625,7 @@ def test_the_cli_adds_the_layer_bound_to_the_first_segmentation(tmp_path, capsys
     assert cli.cmd_gen(cli._parse_args(
         ["gen", "--seg", vol, "--annotations", src, "--segments", "7"])) == 0
     layers = parse_url(capsys.readouterr().out.strip())["layers"]
-    ann = [lyr for lyr in layers if lyr["type"] == "annotation"][0]
+    ann = [layer for layer in layers if layer["type"] == "annotation"][0]
     assert ann["linkedSegmentationLayer"] == {"body_pre": "v", "body_post": "v"}
     assert ann["filterBySegmentation"] == ["body_pre", "body_post"]
 
@@ -634,8 +637,8 @@ def test_filtering_is_on_by_default_even_with_nothing_selected(tmp_path, capsys)
     assert cli.cmd_gen(cli._parse_args(
         ["gen", "--seg", vol, "--annotations", _annotation_source(tmp_path)])) == 0
     out = capsys.readouterr()
-    ann = [lyr for lyr in parse_url(out.out.strip())["layers"]
-           if lyr["type"] == "annotation"][0]
+    ann = [layer for layer in parse_url(out.out.strip())["layers"]
+           if layer["type"] == "annotation"][0]
     assert ann["filterBySegmentation"] == ["body_pre", "body_post"]
     assert ann["linkedSegmentationLayer"] == {"body_pre": "v", "body_post": "v"}
     assert "opens EMPTY" in out.err
@@ -648,17 +651,17 @@ def test_presyn_postsyn_adds_one_layer_per_end_after_the_combined_one(tmp_path, 
     cli.cmd_gen(cli._parse_args(
         ["gen", "--seg", vol, "--annotations", _annotation_source(tmp_path),
          "--presyn-postsyn"]))
-    ann = [lyr for lyr in parse_url(capsys.readouterr().out.strip())["layers"]
-           if lyr["type"] == "annotation"]
-    assert [lyr["name"] for lyr in ann] == ["syn", "presyn", "postsyn"]
-    assert [lyr["filterBySegmentation"] for lyr in ann] == [
+    ann = [layer for layer in parse_url(capsys.readouterr().out.strip())["layers"]
+           if layer["type"] == "annotation"]
+    assert [layer["name"] for layer in ann] == ["syn", "presyn", "postsyn"]
+    assert [layer["filterBySegmentation"] for layer in ann] == [
         ["body_pre", "body_post"], ["body_pre"], ["body_post"]]
     assert "shaderControls" not in ann[0]
     assert ann[1]["shaderControls"] == {"show_pre": True, "show_post": False}
     assert ann[2]["shaderControls"] == {"show_pre": False, "show_post": True}
-    for lyr in ann:
-        assert lyr["linkedSegmentationLayer"] == {"body_pre": "v", "body_post": "v"}
-        assert lyr["source"] == ann[0]["source"] and lyr["shader"] == ann[0]["shader"]
+    for layer in ann:
+        assert layer["linkedSegmentationLayer"] == {"body_pre": "v", "body_post": "v"}
+        assert layer["source"] == ann[0]["source"] and layer["shader"] == ann[0]["shader"]
 
 
 @pytest.mark.parametrize("extra", [[], ["--no-filter-by-segmentation"]])
@@ -685,8 +688,8 @@ def test_no_filter_by_segmentation_overrides_a_selection(tmp_path, capsys):
     cli.cmd_gen(cli._parse_args(
         ["gen", "--seg", vol, "--annotations", _annotation_source(tmp_path),
          "--segments", "7", "--no-filter-by-segmentation"]))
-    ann = [lyr for lyr in parse_url(capsys.readouterr().out.strip())["layers"]
-           if lyr["type"] == "annotation"][0]
+    ann = [layer for layer in parse_url(capsys.readouterr().out.strip())["layers"]
+           if layer["type"] == "annotation"][0]
     assert "filterBySegmentation" not in ann
 
 

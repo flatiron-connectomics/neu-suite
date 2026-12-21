@@ -279,7 +279,7 @@ def test_the_layer_composes_with_gen(tmp_path, volume, capsys):
     capsys.readouterr()
     assert cli.main(["gen", "--seg", volume, "--layer", str(out)]) == 0
     state = parse_url(capsys.readouterr().out.strip().splitlines()[-1])
-    kinds = [ly["type"] for ly in state["layers"]]
+    kinds = [layer["type"] for layer in state["layers"]]
     assert kinds == ["segmentation", "annotation"]
     assert state["layers"][1]["annotations"][0]["point"] == [8, 8, 8]
 

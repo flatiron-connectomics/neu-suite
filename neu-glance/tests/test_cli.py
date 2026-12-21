@@ -53,7 +53,7 @@ def test_every_producer_can_emit_all_three_formats(volume, capsys):
 
     cli.main(["bboxes", volume, "--no-tighten", "--format", "state"])
     state = json.loads(_out(capsys))
-    assert [ly["type"] for ly in state["layers"]] == ["segmentation", "annotation"]
+    assert [layer["type"] for layer in state["layers"]] == ["segmentation", "annotation"]
 
     cli.main(["bboxes", volume, "--no-tighten", "--format", "url"])
     assert parse_url(_out(capsys)) == state
@@ -79,7 +79,7 @@ def test_into_does_not_add_the_volume_again(tmp_path, volume, capsys):
     _base, path = _base_state(tmp_path)
     cli.main(["bboxes", volume, "--no-tighten", "--into", path, "--format", "state"])
     state = json.loads(_out(capsys))
-    assert [ly["type"] for ly in state["layers"]] == ["image", "annotation"]
+    assert [layer["type"] for layer in state["layers"]] == ["image", "annotation"]
 
 
 def test_out_keeps_stdout_clean_for_every_format(tmp_path, volume, capsys):
@@ -114,7 +114,7 @@ def test_into_appends_and_keeps_the_existing_view(tmp_path, volume, capsys):
     cli.main(["annotate", "--volume", volume, "--point", "1,2,3", "--into", path])
     state = parse_url(_out(capsys))
 
-    assert [ly["name"] for ly in state["layers"]] == ["em", "annotations"]
+    assert [layer["name"] for layer in state["layers"]] == ["em", "annotations"]
     for key in ("dimensions", "position", "crossSectionScale", "projectionScale", "layout"):
         assert state[key] == base[key], key
 
@@ -193,7 +193,7 @@ def test_into_renames_a_clashing_layer_and_says_so(tmp_path, volume, capsys):
     cli.main(["annotate", "--volume", volume, "--point", "1,2,3", "--into", path])
     captured = capsys.readouterr()
     state = parse_url(captured.out.strip())
-    assert [ly["name"] for ly in state["layers"]] == ["annotations", "annotations-2"]
+    assert [layer["name"] for layer in state["layers"]] == ["annotations", "annotations-2"]
     assert "renamed incoming layer" in captured.err
 
 

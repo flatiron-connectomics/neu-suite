@@ -36,7 +36,7 @@ def _state(*layers, **extra):
 
 
 def _layer(state, name):
-    return next(lyr for lyr in state["layers"] if lyr["name"] == name)
+    return next(layer for layer in state["layers"] if layer["name"] == name)
 
 
 # --------------------------------------------------------------------------- #
@@ -351,7 +351,7 @@ def test_the_split_layers_replace_the_original_IN_PLACE_so_draw_order_is_kept():
                    _seg("seg", ["1", "2"]),
                    _seg("rois", ["9"]))
     out, _, _ = split_segment_layer(state, "seg", name_template="n{segment}")
-    assert [lyr["name"] for lyr in out["layers"]] == ["em", "n1", "n2", "seg", "rois"]
+    assert [layer["name"] for layer in out["layers"]] == ["em", "n1", "n2", "seg", "rois"]
 
 
 def test_segment_ids_stay_STRINGS_through_the_split():
@@ -452,7 +452,7 @@ def test_view_takes_ONLY_the_camera_keys_from_the_state_it_is_given():
     end = tl.at(2.0)
     assert end["projectionScale"] == pytest.approx(3000.0)
     assert end["layout"] == "3d"                                     # untouched
-    assert [lyr["name"] for lyr in end["layers"]] == ["seg"]         # untouched
+    assert [layer["name"] for layer in end["layers"]] == ["seg"]         # untouched
 
 
 def test_view_accepts_a_neuroglancer_url_because_that_is_how_a_view_gets_tuned():
@@ -740,7 +740,7 @@ def test_set_layers_replace_the_original_IN_PLACE_and_keep_it_emptied():
                    _seg("seg", ["1", "2"]),
                    _seg("rois", ["9"]))
     out, _, _ = subset_layers(state, "seg", {"a": ["1"], "b": ["2"]})
-    assert [lyr["name"] for lyr in out["layers"]] == ["em", "a", "b", "seg", "rois"]
+    assert [layer["name"] for layer in out["layers"]] == ["em", "a", "b", "seg", "rois"]
     assert _layer(out, "seg")["visible"] is False
 
 

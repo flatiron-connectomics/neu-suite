@@ -125,7 +125,7 @@ def test_the_render_state_keeps_the_scene_alone():
     shaped = render_state(_state())
     assert shaped["layout"] == "3d"
     assert shaped["projectionScale"] == 12000.0
-    assert [lyr["name"] for lyr in shaped["layers"]] == ["seg"]
+    assert [layer["name"] for layer in shaped["layers"]] == ["seg"]
 
 
 def test_the_render_state_merges_into_an_existing_panel_block_rather_than_replacing_it():
@@ -297,8 +297,8 @@ def test_each_request_carries_ITS_OWN_frames_state(tmp_path):
     it = iter(q)
     states = [next(it).state for _ in range(3)]
     # frame 0 is the tween's start, where the layer carries no objectAlpha (default 1.0)
-    alphas = [next(lyr for lyr in s["layers"] if lyr["name"] == "seg").get("objectAlpha", 1.0)
-              for s in states]
+    alphas = [next(layer for layer in state["layers"] if layer["name"] == "seg")
+              .get("objectAlpha", 1.0) for state in states]
     assert len(set(alphas)) == 3
 
 

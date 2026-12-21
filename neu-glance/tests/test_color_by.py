@@ -178,7 +178,8 @@ def test_one_colour_table_serves_several_coloured_layers(tmp_path, capsys):
     path.write_text(json.dumps({"group": {"LN": "#abcdef"}, "col": {"A2": "#112233"}}))
     cli.cmd_gen(cli._parse_args(["gen", "--seg", a, "--seg", b, "--color-by", "a=group",
                                  "--color-by", "b=col", "--color-table", str(path)]))
-    layers = {lyr["name"]: lyr for lyr in parse_url(capsys.readouterr().out.strip())["layers"]}
+    state = parse_url(capsys.readouterr().out.strip())
+    layers = {layer["name"]: layer for layer in state["layers"]}
     assert layers["a"]["segmentColors"]["3"] == "#abcdef"
     assert layers["b"]["segmentColors"]["1"] == "#112233"
 
@@ -248,7 +249,7 @@ def test_the_cli_writes_segment_colors_from_a_flag_or_the_config(tmp_path, capsy
 def test_colored_layers_go_last_in_order():
     layers = [{"name": "a", "segmentColors": {"1": "#ffffff"}}, {"name": "b"},
               {"name": "c", "segmentColors": {"2": "#000000"}}, {"name": "d", "segmentColors": {}}]
-    assert [lyr["name"] for lyr in colored_last(layers)] == ["b", "d", "a", "c"]
+    assert [layer["name"] for layer in colored_last(layers)] == ["b", "d", "a", "c"]
 
 
 def test_the_colored_layer_follows_the_annotation_layer(tmp_path, capsys):
@@ -260,14 +261,14 @@ def test_the_colored_layer_follows_the_annotation_layer(tmp_path, capsys):
                                  "--layer", _annotation_layer_file(tmp_path),
                                  "--color-by", "v=group"]))
     state = parse_url(capsys.readouterr().out.strip())
-    assert [lyr["name"] for lyr in state["layers"]] == ["rois", "syn", "v"]
+    assert [layer["name"] for layer in state["layers"]] == ["rois", "syn", "v"]
 
     out = tmp_path / "into.json"
     cli.cmd_gen(cli._parse_args(["gen", "--into", _saved_state(tmp_path, vol), "--layer",
                                  _annotation_layer_file(tmp_path), "--color-by", "seg=group",
                                  "--format", "state", "--out", str(out)]))
     capsys.readouterr()
-    assert [lyr["name"] for lyr in json.loads(out.read_text())["layers"]] == [
+    assert [layer["name"] for layer in json.loads(out.read_text())["layers"]] == [
         "rois", "syn", "seg"]
 
 
@@ -313,7 +314,7 @@ def test_with_expand_a_cloud_state_takes_layers_and_view_options(cloud_state, tm
                                  "--layout", "3d", "--expand"]))
     state = parse_url(capsys.readouterr().out.strip())
     assert state["layout"] == "3d"
-    assert [lyr["name"] for lyr in state["layers"]] == ["v"]
+    assert [layer["name"] for layer in state["layers"]] == ["v"]
 
 
 def test_a_short_link_cannot_carry_changes(cloud_state):
@@ -345,7 +346,7 @@ def _gen_state(tmp_path, capsys, *argv) -> dict:
     assert cli.cmd_gen(cli._parse_args(["gen", *argv, "--format", "state",
                                         "--out", str(out)])) == 0
     capsys.readouterr()
-    return {lyr["name"]: lyr for lyr in json.loads(out.read_text())["layers"]}
+    return {layer["name"]: layer for layer in json.loads(out.read_text())["layers"]}
 
 
 @pytest.mark.parametrize("ref", ["seg", "VOL", "precomputed://VOL/"])
@@ -376,24 +377,29 @@ def test_an_incoming_layer_is_named_as_the_viewer_will_show_it(tmp_path, capsys)
     assert "meshSilhouetteRendering" not in layers["v"]
 
 
-def test_the_config_reaches_an_into_states_layers_but_not_its_view(tmp_path, capsys):
+def test_the_config_reaches_an_into_states_layers_and_its_view(tmp_path, capsys):
     vol = _with_properties(tmp_path)
     cfg = tmp_path / "c.toml"
     # "v" is the path name of the layer the state shows as "seg"
     cfg.write_text('[view]\nprojection_scale = 9.0\n'
                    '[layer.rois]\nsilhouette = 4\nhide = true\n'
                    '[layer.v]\ncolor_by = "group"\nname = "neurons"\n')
-    out = tmp_path / "out.json"
-    cli.cmd_gen(cli._parse_args(["gen", "--into", _saved_state(tmp_path, vol),
-                                 "--config", str(cfg), "--format", "state",
-                                 "--out", str(out)]))
-    err = capsys.readouterr().err
-    state = json.loads(out.read_text())
-    layers = {lyr["name"]: lyr for lyr in state["layers"]}
+
+    def scene(*extra):
+        out = tmp_path / "out.json"
+        cli.cmd_gen(cli._parse_args(["gen", "--into", _saved_state(tmp_path, vol),
+                                     "--config", str(cfg), "--format", "state",
+                                     "--out", str(out), *extra]))
+        return json.loads(out.read_text()), capsys.readouterr().err
+
+    state, _ = scene()
+    layers = {layer["name"]: layer for layer in state["layers"]}
     assert layers["rois"]["meshSilhouetteRendering"] == 4.0
     assert layers["rois"]["visible"] is False
     assert layers["neurons"]["segmentColors"]["1"] == value_color("group:Tm2")
-    assert "projectionScale" not in state
+    assert state["projectionScale"] == 9.0
+    kept, err = scene("--keep-view")
+    assert "projectionScale" not in kept
     assert "[view] not applied" in err
 
 

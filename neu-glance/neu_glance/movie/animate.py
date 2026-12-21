@@ -353,9 +353,9 @@ def kind_for(prop: str) -> str:
 # A path is ("<view property>",) or ("layers", "<layer name>", "<layer property>"). A tuple,
 # not a dotted string, because layer names often contain dots and spaces.
 def _layer_in(state: Mapping[str, Any], name: str) -> dict | None:
-    for lyr in state.get("layers") or []:
-        if isinstance(lyr, dict) and lyr.get("name") == name:
-            return lyr
+    for layer in state.get("layers") or []:
+        if isinstance(layer, dict) and layer.get("name") == name:
+            return layer
     return None
 
 
@@ -660,8 +660,8 @@ class Timeline:
         if layer is None:
             return (prop,)
         if _layer_in(self.base, layer) is None:
-            known = ", ".join(repr(lyr.get("name")) for lyr in self.base.get("layers") or []
-                              if isinstance(lyr, dict))
+            known = ", ".join(repr(layer.get("name")) for layer in self.base.get("layers") or []
+                              if isinstance(layer, dict))
             raise AnimateProblem(
                 f"no layer named {layer!r} in this state. It has: {known}")
         return ("layers", layer, prop)

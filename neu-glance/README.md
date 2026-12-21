@@ -144,11 +144,13 @@ neu-glance gen --into s3://my-bucket/states/v1.json --config scene.toml \
 ```
 
 A section names a saved layer by its path's name, as it would an added one, so
-`[layer."em.zarr"]` still finds the layer shown as `EM`; a section no layer's path matches
-finds the layer of that name. There `hide = false` switches a layer on, `archive = false`
-restores it from the layer list, and `all_segments = true` adds every listed segment to its
-selection. `[view]` is not applied: the state keeps its view, and says so. `order` puts each
-added layer after the nearest layer it lists earlier that the state has.
+`[layer."em.zarr"]` finds the layer shown as `EM`; a section no layer's path matches finds
+the layer of that name, so `[layer.EM]` finds it too. There `hide = false` switches a layer
+on, `archive = false` restores it from the layer list, and `all_segments = true` adds every
+listed segment to its selection. `[view]` applies too: what it sets (position, zooms,
+orientation, layout, selected layer, axis lines) replaces the state's, and what it leaves out
+the state keeps. `--keep-view` keeps the state's view instead. `order` puts each added layer
+after the nearest layer it lists earlier that the state has, with or without `--keep-view`.
 
 With nothing to add, `gen --into` re-emits the state. For a state file on `s3://` or `gs://`
 the link then **names the file** (`<viewer>/#!s3://bucket/states/v1.json`) and the viewer

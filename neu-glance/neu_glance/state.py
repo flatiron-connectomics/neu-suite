@@ -83,16 +83,16 @@ def colored_last(layers: Sequence[Any]) -> list[Any]:
     The colour layer is reported as unparseable and dropped (seen in Chrome). Last, every
     other layer is restored before its colours are applied.
     """
-    colored = [lyr for lyr in layers if isinstance(lyr, dict) and lyr.get("segmentColors")]
-    return [lyr for lyr in layers if not any(lyr is c for c in colored)] + colored
+    colored = [layer for layer in layers if isinstance(layer, dict) and layer.get("segmentColors")]
+    return [layer for layer in layers if not any(layer is c for c in colored)] + colored
 
 
 def ordered(layers: Sequence[dict], names: Sequence[str]) -> tuple[list[dict], list[str]]:
     """``layers`` with those ``names`` names first, in that order, and the rest after in
     their own order. Returns the layers and a note per name no layer has."""
-    by_name = {lyr.get("name"): lyr for lyr in layers}
+    by_name = {layer.get("name"): layer for layer in layers}
     first = [by_name[n] for n in names if n in by_name]
-    rest = [lyr for lyr in layers if not any(lyr is f for f in first)]
+    rest = [layer for layer in layers if not any(layer is f for f in first)]
     notes = [f"config [view] order names {n!r}: no such layer in this state, skipped"
              for n in names if n not in by_name]
     return first + rest, notes
@@ -234,10 +234,10 @@ def split_segment_layer(state: Mapping[str, Any], layer: str, *,
     """
     out = json.loads(json.dumps(dict(state)))            # deep copy; never mutate the caller's
     existing = list(out.get("layers") or [])
-    index = next((i for i, lyr in enumerate(existing)
-                  if isinstance(lyr, dict) and lyr.get("name") == layer), None)
+    index = next((i for i, entry in enumerate(existing)
+                  if isinstance(entry, dict) and entry.get("name") == layer), None)
     if index is None:
-        known = ", ".join(repr(lyr.get("name")) for lyr in existing if isinstance(lyr, dict))
+        known = ", ".join(repr(entry.get("name")) for entry in existing if isinstance(entry, dict))
         raise StateProblem(f"no layer named {layer!r} in this state. It has: {known}")
 
     source = existing[index]
@@ -265,7 +265,7 @@ def split_segment_layer(state: Mapping[str, Any], layer: str, *,
         notes.append(f"layer {layer!r} has no visible segments, so nothing was split")
 
     colors = {str(k): v for k, v in (source.get("segmentColors") or {}).items()}
-    taken = {lyr.get("name") for lyr in existing if isinstance(lyr, dict)}
+    taken = {entry.get("name") for entry in existing if isinstance(entry, dict)}
     created: dict[str, str] = {}
     copies: list[dict] = []
 
@@ -318,10 +318,10 @@ def subset_layers(state: Mapping[str, Any], layer: str,
     """
     out = json.loads(json.dumps(dict(state)))            # deep copy; never mutate the caller's
     existing = list(out.get("layers") or [])
-    index = next((i for i, lyr in enumerate(existing)
-                  if isinstance(lyr, dict) and lyr.get("name") == layer), None)
+    index = next((i for i, entry in enumerate(existing)
+                  if isinstance(entry, dict) and entry.get("name") == layer), None)
     if index is None:
-        known = ", ".join(repr(lyr.get("name")) for lyr in existing if isinstance(lyr, dict))
+        known = ", ".join(repr(entry.get("name")) for entry in existing if isinstance(entry, dict))
         raise StateProblem(f"no layer named {layer!r} in this state. It has: {known}")
 
     source = existing[index]
@@ -331,7 +331,7 @@ def subset_layers(state: Mapping[str, Any], layer: str,
             f"has segments to group")
 
     notes: list[str] = []
-    taken = {lyr.get("name") for lyr in existing if isinstance(lyr, dict)}
+    taken = {entry.get("name") for entry in existing if isinstance(entry, dict)}
     created: dict[str, str] = {}
     copies: list[dict] = []
 
@@ -561,7 +561,7 @@ def unique_names(existing: Sequence[Any], layers: Sequence[dict]) -> list[str]:
     A link in ``layers`` to a name ``existing`` has follows the first of ``layers`` that
     took that name, since layers added together link to each other.
     """
-    taken = {lyr.get("name") for lyr in existing if isinstance(lyr, dict)}
+    taken = {layer.get("name") for layer in existing if isinstance(layer, dict)}
     clashed = set(taken)
     moved: dict[str, str] = {}
     notes: list[str] = []
@@ -590,7 +590,7 @@ def rename_layers(layers: Sequence[dict], renames: Mapping[str, str]) -> list[st
     renames = {old: new for old, new in renames.items() if old != new}
     if not renames:
         return []
-    final = [renames.get(lyr.get("name"), lyr.get("name")) for lyr in layers]
+    final = [renames.get(layer.get("name"), layer.get("name")) for layer in layers]
     clash = sorted({n for n in final if n is not None and final.count(n) > 1})
     if clash:
         raise StateProblem(f"renaming would leave more than one layer named "
@@ -605,7 +605,7 @@ def place_by_order(layers: list[dict], layer: dict, order: Sequence[str]) -> Non
     """Insert ``layer`` into ``layers`` (in place) where ``order`` puts it: after the nearest
     layer ``order`` lists before it that ``layers`` has, else before the nearest one it lists
     after it, else at the end."""
-    names = [lyr.get("name") for lyr in layers]
+    names = [layer.get("name") for layer in layers]
     name = layer.get("name")
     if name not in order:
         layers.append(layer)
@@ -650,7 +650,8 @@ def merge_into(base: Mapping[str, Any], layers: Sequence[dict], *,
     added = [dict(layer) for layer in layers]
     notes: list[str] = []
     if replace:
-        index = {lyr.get("name"): i for i, lyr in enumerate(existing) if isinstance(lyr, dict)}
+        index = {layer.get("name"): i for i, layer in enumerate(existing)
+                 if isinstance(layer, dict)}
         for layer in [a for a in added if a.get("name") in index]:
             existing[index[layer["name"]]] = layer
             added.remove(layer)

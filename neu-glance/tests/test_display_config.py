@@ -30,7 +30,7 @@ hide = true
 [layer.b]
 opacity_3d = 0.5
 """, "--seg", a, "--seg", b, "--opacity-3d", "b=0.25")
-    layers = {lyr["name"]: lyr for lyr in state["layers"]}
+    layers = {layer["name"]: layer for layer in state["layers"]}
     assert layers["a"]["meshSilhouetteRendering"] == 5.0
     assert layers["a"]["selectedAlpha"] == 0.0
     assert layers["a"]["visible"] is False
@@ -43,7 +43,7 @@ def test_colour_and_pick_from_the_config_and_from_flags(tmp_path, capsys):
     b = _volume(tmp_path, "b", kind="segmentation", dtype="uint64")
     state = _gen(tmp_path, capsys, '[layer.a]\ncolor = "white"\npick = false\n',
                  "--seg", a, "--seg", b, "--color", "b=#00FF00", "--no-pick", "b")
-    layers = {lyr["name"]: lyr for lyr in state["layers"]}
+    layers = {layer["name"]: layer for layer in state["layers"]}
     assert layers["a"]["segmentDefaultColor"] == "#ffffff"
     assert layers["a"]["pick"] is False
     assert layers["b"]["segmentDefaultColor"] == "#00ff00"
@@ -55,7 +55,7 @@ def test_hover_highlight_from_the_config(tmp_path, capsys):
     b = _volume(tmp_path, "b", kind="segmentation", dtype="uint64")
     state = _gen(tmp_path, capsys, '[layer.a]\nhover_highlight = false\n',
                  "--seg", a, "--seg", b)
-    layers = {lyr["name"]: lyr for lyr in state["layers"]}
+    layers = {layer["name"]: layer for layer in state["layers"]}
     assert layers["a"]["hoverHighlight"] is False
     assert "hoverHighlight" not in layers["b"]          # neuroglancer's default: on
 
@@ -104,7 +104,7 @@ def test_shader_controls_must_be_ones_the_shader_declares(tmp_path, capsys):
     src = _annotation_source(tmp_path)
     state = _gen(tmp_path, capsys, '[annotations.shader_controls]\nline_color = "#ffffff"\n',
                  "--seg", seg, "--annotations", src)
-    ann = [lyr for lyr in state["layers"] if lyr["type"] == "annotation"][0]
+    ann = [layer for layer in state["layers"] if layer["type"] == "annotation"][0]
     assert ann["shaderControls"] == {"line_color": "#ffffff"}
 
     cfg = tmp_path / "bad.toml"
@@ -143,7 +143,7 @@ def test_an_image_layer_takes_a_shader_and_its_colour_from_the_config(tmp_path, 
     prob = _volume(tmp_path, "prob")
     state = _gen(tmp_path, capsys, '[layer.prob]\nshader = "probability"\ncolor = "#FFC04D"\n',
                  "--image", em, "--image", prob)
-    layers = {lyr["name"]: lyr for lyr in state["layers"]}
+    layers = {layer["name"]: layer for layer in state["layers"]}
     assert layers["prob"]["shader"] == IMAGE_SHADERS["probability"]["source"]
     assert layers["prob"]["shaderControls"] == {"color": "#ffc04d"}
     assert "segmentDefaultColor" not in layers["prob"]
@@ -261,7 +261,7 @@ hide = true
 name = "from the config"
 """, "--image", em, "--seg", a, "--seg", b, "--rename", "b=from the flag",
                  "--opacity-3d", "a=0.5")
-    assert [lyr["name"] for lyr in state["layers"]] == ["EM", "neurons", "from the flag"]
+    assert [layer["name"] for layer in state["layers"]] == ["EM", "neurons", "from the flag"]
     neurons = state["layers"][1]
     # the other settings still named the layer by its path
     assert neurons["tab"] == "segments" and neurons["objectAlpha"] == 0.5
@@ -274,8 +274,8 @@ def test_an_annotation_layer_follows_its_renamed_segmentation(tmp_path, capsys):
     src = _annotation_source(tmp_path)
     state = _gen(tmp_path, capsys, "", "--seg", seg, "--annotations", src,
                  "--presyn-postsyn", "--rename", "a=neurons")
-    linked = [lyr["linkedSegmentationLayer"] for lyr in state["layers"]
-              if lyr["type"] == "annotation"]
+    linked = [layer["linkedSegmentationLayer"] for layer in state["layers"]
+              if layer["type"] == "annotation"]
     assert len(linked) == 3
     assert all(set(links.values()) == {"neurons"} for links in linked)
 
@@ -288,7 +288,7 @@ def test_renaming_a_layer_of_an_into_state_keeps_it_selected(tmp_path, capsys):
     assert cli.cmd_gen(cli._parse_args(["gen", "--into", str(saved), "--rename", "a=A",
                                         "--format", "state"])) == 0
     state = json.loads(capsys.readouterr().out)
-    assert [lyr["name"] for lyr in state["layers"]] == ["A"]
+    assert [layer["name"] for layer in state["layers"]] == ["A"]
     assert state["selectedLayer"]["layer"] == "A"
 
 
@@ -305,7 +305,7 @@ def test_annotations_added_into_a_state_follow_their_suffixed_segmentation(tmp_p
     assert cli.cmd_gen(cli._parse_args(["gen", "--into", str(saved), "--seg", second,
                                         "--annotations", src, "--format", "state"])) == 0
     state = json.loads(capsys.readouterr().out)
-    assert [lyr["name"] for lyr in state["layers"]] == ["a", "a-2", "syn"]
+    assert [layer["name"] for layer in state["layers"]] == ["a", "a-2", "syn"]
     assert set(state["layers"][2]["linkedSegmentationLayer"].values()) == {"a-2"}
 
 
@@ -314,13 +314,13 @@ def test_a_link_to_the_first_of_two_incoming_layers_stays_on_it():
     incoming = [{"name": "x"}, {"name": "x"}, {"name": "syn",
                                                "linkedSegmentationLayer": {"pre": "x"}}]
     unique_names(existing, incoming)
-    assert [lyr["name"] for lyr in incoming] == ["x-2", "x-3", "syn"]
+    assert [layer["name"] for layer in incoming] == ["x-2", "x-3", "syn"]
     assert incoming[2]["linkedSegmentationLayer"] == {"pre": "x-2"}
 
     incoming = [{"name": "y"}, {"name": "y"}, {"name": "syn",
                                                "linkedSegmentationLayer": {"pre": "y"}}]
     unique_names(existing, incoming)
-    assert [lyr["name"] for lyr in incoming] == ["y", "y-2", "syn"]
+    assert [layer["name"] for layer in incoming] == ["y", "y-2", "syn"]
     assert incoming[2]["linkedSegmentationLayer"] == {"pre": "y"}
 
 
@@ -356,7 +356,7 @@ link = "a"
 link = "a"
 link_colors = false
 """, "--seg", a, "--seg", b, "--seg", c)
-    layers = {lyr["name"]: lyr for lyr in state["layers"]}
+    layers = {layer["name"]: layer for layer in state["layers"]}
     # the link names the path's name in the file, and follows the rename
     assert layers["b"]["linkedSegmentationGroup"] == "neurons"
     assert layers["b"]["linkedSegmentationColorGroup"] == "neurons"
@@ -396,7 +396,7 @@ def test_layers_are_archived_from_the_config_or_a_flag(tmp_path, capsys):
     b = _volume(tmp_path, "b", kind="segmentation", dtype="uint64")
     state = _gen(tmp_path, capsys, '[layer.a]\narchive = true\nhide = true\n',
                  "--image", em, "--seg", a, "--seg", b, "--archive", "b")
-    layers = {lyr["name"]: lyr for lyr in state["layers"]}
+    layers = {layer["name"]: layer for layer in state["layers"]}
     assert layers["a"]["archived"] is True and layers["a"]["visible"] is False
     assert layers["b"]["archived"] is True and "visible" not in layers["b"]
     assert "archived" not in layers["em"]
@@ -407,7 +407,7 @@ def test_show_overrides_the_configs_hide_and_archive_but_not_the_flags(tmp_path,
     b = _volume(tmp_path, "b", kind="segmentation", dtype="uint64")
     toml = '[layer.a]\nhide = true\narchive = true\n[layer.b]\nhide = true\narchive = true\n'
     state = _gen(tmp_path, capsys, toml, "--seg", a, "--seg", b, "--show", "a")
-    layers = {lyr["name"]: lyr for lyr in state["layers"]}
+    layers = {layer["name"]: layer for layer in state["layers"]}
     assert "visible" not in layers["a"] and "archived" not in layers["a"]
     assert layers["b"]["visible"] is False and layers["b"]["archived"] is True
     cfg = tmp_path / "ngl.toml"
@@ -424,7 +424,7 @@ def test_unarchive_keeps_a_layer_in_the_bar_and_as_the_config_switches_it(tmp_pa
     toml = '[layer.a]\nhide = true\narchive = true\n[layer.b]\narchive = true\n'
     state = _gen(tmp_path, capsys, toml, "--seg", a, "--seg", b,
                  "--unarchive", "a", "--unarchive", "b")
-    layers = {lyr["name"]: lyr for lyr in state["layers"]}
+    layers = {layer["name"]: layer for layer in state["layers"]}
     assert layers["a"]["visible"] is False and "archived" not in layers["a"]
     assert "visible" not in layers["b"] and "archived" not in layers["b"]
 
@@ -463,7 +463,7 @@ def test_the_config_orders_the_layers_it_names_and_the_rest_follow(tmp_path, cap
                                         "--seg", b, "--config", str(cfg)])) == 0
     captured = capsys.readouterr()
     state = parse_url(captured.out.strip())
-    assert [lyr["name"] for lyr in state["layers"]] == ["em", "a", "P", "b"]
+    assert [layer["name"] for layer in state["layers"]] == ["em", "a", "P", "b"]
     assert "order names 'gone'" in captured.err
 
 
@@ -508,8 +508,8 @@ def test_a_layer_added_into_a_state_links_to_and_sits_among_its_layers(tmp_path,
     base, cfg = _base_state(tmp_path, capsys)
     state = _add_into(tmp_path, capsys, base, cfg)
     # placed after EM (the order's 'em', renamed by the config), not appended
-    assert [lyr["name"] for lyr in state["layers"]] == ["EM", "s", "n", "x"]
-    s = next(lyr for lyr in state["layers"] if lyr["name"] == "s")
+    assert [layer["name"] for layer in state["layers"]] == ["EM", "s", "n", "x"]
+    s = next(layer for layer in state["layers"] if layer["name"] == "s")
     assert s["linkedSegmentationGroup"] == "n"               # a layer of the --into state
     assert s["archived"] is True and s["visible"] is False
 
@@ -519,11 +519,12 @@ def test_replace_updates_a_layer_added_before_rather_than_adding_it_again(tmp_pa
     once = _add_into(tmp_path, capsys, base, cfg)
     (tmp_path / "base.json").write_text(json.dumps(once))
     twice = _add_into(tmp_path, capsys, base, cfg, "--replace")
-    assert [lyr["name"] for lyr in twice["layers"]] == ["EM", "s", "n", "x"]
-    s = next(lyr for lyr in twice["layers"] if lyr["name"] == "s")
+    assert [layer["name"] for layer in twice["layers"]] == ["EM", "s", "n", "x"]
+    s = next(layer for layer in twice["layers"] if layer["name"] == "s")
     assert s["linkedSegmentationGroup"] == "n" and s["archived"] is True
     again = _add_into(tmp_path, capsys, base, cfg)      # without it: a second layer, renamed,
-    assert [lyr["name"] for lyr in again["layers"]] == ["EM", "s", "n", "x", "s-2"]  # unordered
+    # unordered
+    assert [layer["name"] for layer in again["layers"]] == ["EM", "s", "n", "x", "s-2"]
 
 
 # --------------------------------------------------------------------------- #
@@ -541,7 +542,7 @@ def _scene(tmp_path, capsys, base, toml, *extra) -> dict:
 
 
 def _named(state) -> dict:
-    return {lyr["name"]: lyr for lyr in state["layers"]}
+    return {layer["name"]: layer for layer in state["layers"]}
 
 
 def test_a_scene_config_reaches_the_base_layers_by_their_paths(tmp_path, capsys):
@@ -581,6 +582,17 @@ def test_a_base_states_own_config_changes_none_of_its_layers(tmp_path, capsys):
     base, cfg = _base_state(tmp_path, capsys)
     again = _scene(tmp_path, capsys, base, cfg.read_text())
     assert again["layers"] == json.loads(base.read_text())["layers"]
+
+
+def test_a_scene_views_select_finds_a_base_layer_by_its_path(tmp_path, capsys):
+    base, _ = _base_state(tmp_path, capsys)
+    state = _scene(tmp_path, capsys, base, '[view]\nselect = "em"\nposition = [1, 2, 3]\n')
+    assert state["selectedLayer"]["layer"] == "EM"
+    assert state["position"] == [1.0, 2.0, 3.0]
+    kept = _scene(tmp_path, capsys, base, '[view]\nselect = "em"\nposition = [1, 2, 3]\n',
+                  "--keep-view")
+    assert kept.get("position") == json.loads(base.read_text()).get("position")
+    assert kept.get("selectedLayer") == json.loads(base.read_text()).get("selectedLayer")
 
 
 def test_a_link_to_a_renamed_base_layer_names_it_as_shown(tmp_path, capsys):

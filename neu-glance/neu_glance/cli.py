@@ -188,8 +188,8 @@ def _add_output_flags(q: argparse.ArgumentParser, *, formats: tuple[str, ...],
                         "dimensions, position and zoom are kept, so your view does not "
                         "move; a layer whose name is already taken is renamed and reported. "
                         "The layer flags reach the state's own layers too, and so do "
-                        "--config's layer sections (by path name, else by name), but not its "
-                        "[view]. "
+                        "--config's layer sections (by path name, else by name) and its "
+                        "[view] (unless --keep-view). "
                         "Implies --format url unless --format says otherwise. With nothing "
                         "to add, `gen --into` re-emits the state itself — a view file "
                         "straight to a link. Quote a URL "
@@ -294,7 +294,7 @@ def _is_cloud_state(source: str) -> bool:
 
 def _state_layers(state: dict | None) -> list[dict]:
     """A state's layer objects, as the same dicts, so changes land in the state."""
-    return [lyr for lyr in (state or {}).get("layers") or [] if isinstance(lyr, dict)]
+    return [layer for layer in (state or {}).get("layers") or [] if isinstance(layer, dict)]
 
 
 def _layer_named(ref: str, layers: list[dict]) -> str | None:
@@ -302,10 +302,10 @@ def _layer_named(ref: str, layers: list[dict]) -> str | None:
     (``s3://b/v``, ``precomputed://s3://b/v``) that exactly one layer reads."""
     from .sources import layer_volume
 
-    if any(lyr.get("name") == ref for lyr in layers):
+    if any(layer.get("name") == ref for layer in layers):
         return ref
     where = layer_volume({"source": ref}) or ref.rstrip("/")
-    found = [lyr.get("name") for lyr in layers if layer_volume(lyr) == where]
+    found = [layer.get("name") for layer in layers if layer_volume(layer) == where]
     if len(found) > 1:
         raise SystemExit(f"{ref} is the source of {len(found)} layers ({', '.join(found)}); "
                          f"name one of them instead")
@@ -316,10 +316,10 @@ def _layer_refs(flag: str, refs, layers: list[dict]) -> list[str]:
     """The names of the layers ``refs`` name (see :func:`_layer_named`); exits on one that
     names none."""
     names = [_layer_named(r, layers) or r for r in refs or []]
-    unknown = sorted(set(names) - {lyr.get("name") for lyr in layers})
+    unknown = sorted(set(names) - {layer.get("name") for layer in layers})
     if unknown:
         raise SystemExit(f"{flag} names no layer: {', '.join(unknown)}. The layers are "
-                         f"{', '.join(str(lyr.get('name')) for lyr in layers)}")
+                         f"{', '.join(str(layer.get('name')) for layer in layers)}")
     return names
 
 
@@ -381,18 +381,19 @@ def _emit(args, layers: list[dict], *, voxel=None, units=None, frame=None,
         flag_hide, flag_archive = set(hide), set(archive)
         hide += [n for n in getattr(args, "config_hide", None) or [] if n not in show]
         archive += [n for n in getattr(args, "config_archive", None) or [] if n not in restore]
-        show += [n for n in getattr(args, "config_show", None) or [] if n not in flag_hide]
-        restore |= {n for n in getattr(args, "config_unarchive", None) or []
-                    if n not in flag_archive}
-        for lyr in targets:
-            if lyr.get("name") in hide:
-                lyr["visible"] = False
-            elif lyr.get("name") in show:
-                lyr.pop("visible", None)
-            if lyr.get("name") in archive:
-                lyr["archived"] = True
-            elif lyr.get("name") in restore:
-                lyr.pop("archived", None)
+        show += [name for name in getattr(args, "config_show", None) or []
+                 if name not in flag_hide]
+        restore |= {name for name in getattr(args, "config_unarchive", None) or []
+                    if name not in flag_archive}
+        for layer in targets:
+            if layer.get("name") in hide:
+                layer["visible"] = False
+            elif layer.get("name") in show:
+                layer.pop("visible", None)
+            if layer.get("name") in archive:
+                layer["archived"] = True
+            elif layer.get("name") in restore:
+                layer.pop("archived", None)
         selected_name = getattr(args, "select", None) or (
             layers[-1]["name"] if getattr(args, "select_last", False) and layers
             else selected)
@@ -433,7 +434,15 @@ def _emit(args, layers: list[dict], *, voxel=None, units=None, frame=None,
                      if modified or hide or show or archive or restore
                      else " — re-emitting it as is"),
                   file=err)
-            print(f"  kept the existing dimensions, position and zoom", file=err)
+            reset = [what for what, keys in (("position", ("position_zyx",)),
+                                             ("zoom", ("cross_section_scale",
+                                                       "projection_scale")),
+                                             ("orientation", ("projection_orientation",)),
+                                             ("layout", ("layout",)))
+                     if any(shaping[key] is not None for key in keys)]
+            print(f"  kept the existing dimensions"
+                  + (f"; set its {', '.join(reset)}" if reset
+                     else ", position and zoom"), file=err)
             for note in notes:
                 print(f"  {note}", file=err)
         else:
@@ -610,6 +619,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "silhouette, opacities, colour, pick, hover highlight, hide, archive, "
                         "all_segments and name by layer name (see neu_glance.config). Read "
                         "only when named; a flag here wins over the file")
+    q.add_argument("--keep-view", action="store_true",
+                   help="with --into, keep the state's view: --config's [view] position, "
+                        "zooms, orientation, layout, selected layer and axis lines are not "
+                        "applied. Its order still places the added layers")
     q.add_argument("--voxel-size", default=None, metavar="Z,Y,X",
                    help="level-0 voxel size in nm, overriding what the volumes record. "
                         "Required when every layer comes from --layer, since a layer file "
@@ -847,23 +860,25 @@ def _select_listed(site: dict, matched: dict[str, dict]) -> None:
 
     from .sources import layer_volume
 
-    for n, lyr in matched.items():
-        if not site["layers"][n].get("all_segments") or lyr.get("type") != "segmentation":
+    for section, layer in matched.items():
+        if (not site["layers"][section].get("all_segments")
+                or layer.get("type") != "segmentation"):
             continue
-        volume = layer_volume(lyr)
+        volume = layer_volume(layer)
         if volume is None:
-            raise SystemExit(f"config [layer.{n}] all_segments: {lyr.get('name')!r} does not "
-                             f"read a precomputed volume, so it has no segment properties")
+            raise SystemExit(f"config [layer.{section}] all_segments: {layer.get('name')!r} "
+                             f"does not read a precomputed volume, so it has no segment "
+                             f"properties")
         ids = with_retry(lambda: _listed_segments(volume), label=f"{volume} segment ids")
-        have = [str(s) for s in lyr.get("segments") or []]
+        have = [str(segment) for segment in layer.get("segments") or []]
         seen = set(have)
-        lyr["segments"] = have + [str(i) for i in ids if str(i) not in seen]
+        layer["segments"] = have + [str(i) for i in ids if str(i) not in seen]
 
 
 def _seg_display(args, layers: list[dict]) -> None:
     """Apply ``--silhouette`` / ``--opacity-2d`` / ``--opacity-3d`` / ``--color`` /
     ``--no-pick`` to the named layers."""
-    segs = {lyr["name"]: lyr for lyr in layers if lyr["type"] == "segmentation"}
+    segs = {layer["name"]: layer for layer in layers if layer["type"] == "segmentation"}
     for flag, key, _what in _SEG_DISPLAY_FLAGS:
         for value in getattr(args, flag[2:].replace("-", "_")) or []:
             name, sep, number = value.rpartition("=")
@@ -904,9 +919,10 @@ def _seg_display(args, layers: list[dict]) -> None:
         segs[name]["pick"] = False
 
 
-def _view_defaults(args, view: dict, names: set[str]) -> None:
+def _view_defaults(args, view: dict, select: str | None) -> None:
     """Fill the view flags not given from the config's ``[view]``. Its position is xyz, as
-    neuroglancer writes it."""
+    neuroglancer writes it. ``select`` is the name of the layer its ``select`` found, if
+    any."""
     if not view:
         return
     if view.get("layout") and view["layout"] not in _LAYOUTS:
@@ -918,8 +934,8 @@ def _view_defaults(args, view: dict, names: set[str]) -> None:
     for key in ("layout", "cross_section_scale", "projection_scale"):
         if getattr(args, key, None) is None and view.get(key) is not None:
             setattr(args, key, view[key])
-    if not args.select and not args.select_last and view.get("select") in names:
-        args.select = view["select"]
+    if not args.select and not args.select_last and select:
+        args.select = select
     if not args.hide_axis_lines and view.get("axis_lines") is not None:
         args.axis_lines = view["axis_lines"]
     args.projection_orientation = view.get("projection_orientation")
@@ -938,12 +954,12 @@ def _color_by(args, site: dict, layers: list[dict], new: set[str], *, file,
     from .sources import layer_volume
     from .state import StateProblem, check_color_table, colors_by_property
 
-    by_name = {lyr.get("name"): lyr for lyr in layers if lyr.get("type") == "segmentation"}
+    by_name = {layer.get("name"): layer for layer in layers if layer.get("type") == "segmentation"}
     wanted = {n: s["color_by"] for n, s in site["layers"].items()
               if s.get("color_by") and n in new and n in by_name}
-    for n, lyr in (matched or {}).items():
-        if site["layers"][n].get("color_by") and lyr.get("type") == "segmentation":
-            wanted[lyr["name"]] = site["layers"][n]["color_by"]
+    for section, layer in (matched or {}).items():
+        if site["layers"][section].get("color_by") and layer.get("type") == "segmentation":
+            wanted[layer["name"]] = site["layers"][section]["color_by"]
     for value in args.color_by or []:
         name, sep, keys = value.partition("=")
         if not sep or not name or not keys.strip():
@@ -1013,10 +1029,11 @@ def _renames(args, site: dict, layers: list[dict], new: set[str],
     """``--rename`` and the config's ``name``, as ``{name: new name}``. The flag may name
     any layer in ``layers`` and wins; the config the ``new`` ones and the ``matched`` layers
     of the --into state (:func:`neu_glance.config.match_layers`)."""
-    names = [lyr.get("name") for lyr in layers]
+    names = [layer.get("name") for layer in layers]
     out = {n: s["name"] for n, s in site["layers"].items() if s.get("name") and n in new}
-    out.update({lyr["name"]: site["layers"][n]["name"] for n, lyr in (matched or {}).items()
-                if site["layers"][n].get("name")})
+    out.update({layer["name"]: site["layers"][section]["name"]
+                for section, layer in (matched or {}).items()
+                if site["layers"][section].get("name")})
     for value in args.rename or []:
         name, sep, to = value.rpartition("=")
         if not sep or not name or not to.strip():
@@ -1085,7 +1102,7 @@ def cmd_gen(args) -> int:
             extents.append(volume_extent(volume, info["format"]))
 
         # Annotations after the volumes: relationships bind to the first --seg layer by name.
-        linked_layer = next((lyr for lyr in layers if lyr["type"] == "segmentation"), None)
+        linked_layer = next((layer for layer in layers if layer["type"] == "segmentation"), None)
         linked = linked_layer["name"] if linked_layer else None
         filtering = bool(args.filter_by_segmentation)
         if args.presyn_postsyn and not (linked and filtering):
@@ -1110,20 +1127,19 @@ def cmd_gen(args) -> int:
             layers.extend(load_layer(path))
         # Final names now, so every flag below names a layer as the viewer will show it. A
         # layer --replace will put in place of the state's own keeps its name.
-        incoming = {lyr.get("name") for lyr in layers}
-        clashing = [lyr for lyr in existing
-                    if not (args.replace and lyr.get("name") in incoming)]
+        incoming = {layer.get("name") for layer in layers}
+        clashing = [layer for layer in existing
+                    if not (args.replace and layer.get("name") in incoming)]
         config_notes = unique_names(clashing, layers)
         # A section reaches an added layer by its name, else a layer of the --into state by
-        # path name or name (the one an added layer replaces is the added one's). The saved
-        # state keeps its view.
-        added = {lyr["name"] for lyr in layers}
-        matched = (_config.match_layers([n for n in site["layers"] if n not in added],
-                                        clashing) if base else {})
-        multi = [lyr["name"] for lyr in multichannel]
-        multi += [n for n, lyr in matched.items() if lyr.get("type") == "image"
-                  and {"shader", "segmentDefaultColor"} & set(site["layers"][n])
-                  and layer_has_channels(lyr)]
+        # path name or name (the one an added layer replaces is the added one's).
+        added = {layer["name"] for layer in layers}
+        sections = [section for section in site["layers"] if section not in added]
+        matched = _config.match_layers(sections, clashing) if base else {}
+        multi = [layer["name"] for layer in multichannel]
+        multi += [section for section, layer in matched.items() if layer.get("type") == "image"
+                  and {"shader", "segmentDefaultColor"} & set(site["layers"][section])
+                  and layer_has_channels(layer)]
         config_notes += _config.apply({**site, "view": {}} if base else site, layers,
                                       existing=matched, context=existing, multichannel=multi)
         _select_listed(site, matched)
@@ -1139,22 +1155,32 @@ def cmd_gen(args) -> int:
                          if base and site["view"].get("order") else None)
     targets = [*existing, *layers]
     _seg_display(args, targets)
-    new = {lyr["name"] for lyr in layers}
+    new = {layer["name"] for layer in layers}
     # kept apart from the flags, since --show overrides the config's hide but not --hide
     args.config_hide = [n for n, s in site["layers"].items() if s.get("hide") and n in new]
     args.config_archive = [n for n, s in site["layers"].items()
                            if s.get("archive") and n in new]
     # a layer of the --into state: false shows or restores it, as it may be off or archived
     args.config_show, args.config_unarchive = [], []
-    for n, lyr in matched.items():
+    for section, layer in matched.items():
         for key, on, off in (("hide", args.config_hide, args.config_show),
                              ("archive", args.config_archive, args.config_unarchive)):
-            if site["layers"][n].get(key) is not None:
-                (on if site["layers"][n][key] else off).append(lyr["name"])
-    if base and site["view"]:
-        config_notes.append("config [view] not applied: --into keeps the state's view")
+            if site["layers"][section].get(key) is not None:
+                (on if site["layers"][section][key] else off).append(layer["name"])
+    if base and args.keep_view:
+        if set(site["view"]) - {"order"}:
+            config_notes.append("config [view] not applied: --keep-view keeps the state's view")
     else:
-        _view_defaults(args, site["view"], new)
+        # [view] select names an added layer as [view] order does, and a saved one by path
+        # name or name (the note for one found nowhere comes from apply, without --into)
+        select = site["view"].get("select")
+        if base and select and select not in new:
+            found = _config.match_layers([select], existing).get(select)
+            if found is None:
+                config_notes.append(f"config [view] select {select!r}: no such layer in this "
+                                    f"state, skipped")
+            select = found["name"] if found else None
+        _view_defaults(args, site["view"], select if select in new or base else None)
 
     # With --into and nothing to add, the state itself is the output: a view file straight
     # to a link, with any of the view options (--layout, --hide-slices, …) applied on the way.
@@ -1178,7 +1204,7 @@ def cmd_gen(args) -> int:
 
     if layers:
         print(f"{len(layers)} layer(s): "
-              + ", ".join(f"{lyr['name']} ({lyr['type']})" for lyr in layers), file=err)
+              + ", ".join(f"{layer['name']} ({layer['type']})" for layer in layers), file=err)
     if voxel:
         print(f"  voxel size {tuple(voxel)} zyx, units {units or '?'}", file=err)
     for note in shader_notes:
@@ -1210,21 +1236,21 @@ def cmd_gen(args) -> int:
 
 def _report_bindings(layers, *, file) -> None:
     """Say which relationships are bound and whether the filter will hide everything."""
-    selected_any = any(lyr.get("segments") for lyr in layers)
-    for lyr in layers:
-        if lyr.get("linkedSegmentationLayer"):
-            target = next(iter(lyr["linkedSegmentationLayer"].values()))
-            bound = ", ".join(sorted(lyr["linkedSegmentationLayer"]))
-            filtered = lyr.get("filterBySegmentation")
+    selected_any = any(layer.get("segments") for layer in layers)
+    for layer in layers:
+        if layer.get("linkedSegmentationLayer"):
+            target = next(iter(layer["linkedSegmentationLayer"].values()))
+            bound = ", ".join(sorted(layer["linkedSegmentationLayer"]))
+            filtered = layer.get("filterBySegmentation")
             how = (f"; filtered on {', '.join(filtered)}" if filtered
                    else "; showing every annotation")
-            print(f"  {lyr['name']}: {bound} bound to {target}{how}", file=file)
+            print(f"  {layer['name']}: {bound} bound to {target}{how}", file=file)
             if filtered and not selected_any:
                 # Not a warning, but said, since an empty viewport looks like a broken layer.
                 print(f"    no segments selected, so this opens EMPTY until you pick a "
                       f"body (or pass --no-filter-by-segmentation)", file=file)
-        elif lyr["type"] == "annotation" and isinstance(lyr.get("source"), str):
-            print(f"  {lyr['name']}: NOT bound to a segmentation — pass --seg for the "
+        elif layer["type"] == "annotation" and isinstance(layer.get("source"), str):
+            print(f"  {layer['name']}: NOT bound to a segmentation — pass --seg for the "
                   f"relationship index to be usable", file=file)
 
 
@@ -1234,14 +1260,14 @@ def _parse_links(values) -> dict[str, str]:
 
     out: dict[str, str] = {}
     for v in values or []:
-        rel, sep, lyr = v.partition("=")
-        rel, lyr = (rel.strip(), lyr.strip()) if sep else (DEFAULT_RELATIONSHIP, rel.strip())
-        if not rel or not lyr:
+        rel, sep, layer = v.partition("=")
+        rel, layer = (rel.strip(), layer.strip()) if sep else (DEFAULT_RELATIONSHIP, rel.strip())
+        if not rel or not layer:
             raise SystemExit(f"--link {v!r}: expected REL=LAYER or LAYER")
         if rel in out:
             raise SystemExit(f"--link binds relationship {rel!r} twice "
-                             f"({out[rel]!r} and {lyr!r}); each needs exactly one layer")
-        out[rel] = lyr
+                             f"({out[rel]!r} and {layer!r}); each needs exactly one layer")
+        out[rel] = layer
     return out
 
 
@@ -1426,12 +1452,12 @@ def cmd_parse(args) -> int:
         raise SystemExit(str(e)) from None
 
     if args.layers:
-        for lyr in state.get("layers") or []:
-            if isinstance(lyr, dict):
-                print(f"{lyr.get('name', '(unnamed)')}\t{lyr.get('type', '?')}")
+        for layer in state.get("layers") or []:
+            if isinstance(layer, dict):
+                print(f"{layer.get('name', '(unnamed)')}\t{layer.get('type', '?')}")
             else:
                 # A state's `layers` may contain non-dict entries (such as comment strings).
-                print(f"{lyr}\t(not a layer object)")
+                print(f"{layer}\t(not a layer object)")
         return 0
 
     _deliver(args.out, render(state))

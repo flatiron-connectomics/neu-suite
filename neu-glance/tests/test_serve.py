@@ -93,7 +93,7 @@ def test_the_layer_color_is_set_as_a_shader_control(frame, stop_server):
     server.add_layer(ServedLayer(prob, kind="probability", name="b", frame=frame),
                      color=(0, 0, 255))
 
-    by_name = {lyr["name"]: lyr for lyr in server.state()["layers"]}
+    by_name = {layer["name"]: layer for layer in server.state()["layers"]}
     assert by_name["a"]["shaderControls"] == {"color": "#00ff00"}
     assert by_name["b"]["shaderControls"] == {"color": "#0000ff"}, "ints read as 0..255"
     assert by_name["a"]["shader"] == by_name["b"]["shader"], "one shader, two controls"
@@ -106,7 +106,7 @@ def test_add_layer_color_does_not_mutate_the_layer_it_was_given(frame, stop_serv
     server.add_layer(layer, name="red")
     server.add_layer(layer, name="green", color="#00ff00")
 
-    by_name = {lyr["name"]: lyr for lyr in server.state()["layers"]}
+    by_name = {layer["name"]: layer for layer in server.state()["layers"]}
     assert layer.color is None, "the caller's object is untouched"
     assert not by_name["red"].get("shaderControls")
     assert by_name["green"]["shaderControls"] == {"color": "#00ff00"}
@@ -283,7 +283,7 @@ def test_each_kind_gets_the_right_layer_type_and_shader(frame, stop_server):
         ServedLayer(_labels().astype("float32"), kind="probability", name="p",
                     frame=frame),
     ])
-    by_name = {lyr["name"]: lyr for lyr in server.state()["layers"]}
+    by_name = {layer["name"]: layer for layer in server.state()["layers"]}
     assert by_name["em"]["type"] == "image" and by_name["em"].get("shader")
     assert by_name["p"]["type"] == "image" and "threshold" in by_name["p"]["shader"]
     # A segmentation gets NO shader: the viewer's label hashing beats anything written
@@ -308,16 +308,16 @@ def test_a_served_source_is_a_python_url(frame, stop_server):
 def test_the_annotation_layer_is_OPT_IN(frame, stop_server):
     """No annotation layer unless asked for."""
     plain = serve([ServedLayer(_labels(), name="b", frame=frame)])
-    assert not any(lyr["name"] == "annotations" for lyr in plain.state()["layers"])
+    assert not any(layer["name"] == "annotations" for layer in plain.state()["layers"])
     with pytest.raises(ServeProblem, match="no annotation layer"):
         plain.boxes()
 
     asked = serve([ServedLayer(_labels(), name="a", frame=frame)], annotations=True)
-    assert any(lyr["name"] == "annotations" for lyr in asked.state()["layers"])
+    assert any(layer["name"] == "annotations" for layer in asked.state()["layers"])
     assert asked.boxes() == [], "empty, but present and readable"
 
     named = serve([ServedLayer(_labels(), name="c", frame=frame)], annotations="picks")
-    assert any(lyr["name"] == "picks" for lyr in named.state()["layers"])
+    assert any(layer["name"] == "picks" for layer in named.state()["layers"])
 
 
 def test_annotate_adds_the_layer_boxes_reads_and_arms_a_tool(frame, stop_server):
@@ -375,7 +375,7 @@ def test_annotate_refuses_a_tool_nothing_can_read_back(frame, stop_server):
     server = serve([ServedLayer(_labels(), name="b", frame=frame)])
     with pytest.raises(ServeProblem, match="tool must be one of box, point"):
         server.annotate(tool="line")
-    assert "annotations" not in [lyr.name for lyr in server.viewer.state.layers], \
+    assert "annotations" not in [layer.name for layer in server.viewer.state.layers], \
         "refused before the layer is added, not half-way through"
 
 
@@ -406,7 +406,7 @@ def test_add_layer_hosts_another_array_live(frame, stop_server):
         ServedLayer(_labels(dtype="uint64"), kind="segmentation", name="seg",
                     frame=frame)) is server, "the server comes back, so calls chain"
     assert server.url == url, "the same viewer, not a new one"
-    assert [lyr["name"] for lyr in server.state()["layers"]] == ["em", "seg"]
+    assert [layer["name"] for layer in server.state()["layers"]] == ["em", "seg"]
     assert sorted(server.volumes) == ["em", "seg"], "and it is a served volume"
     assert server.selected_segments() == set(), "so the read-back methods find it"
 
@@ -419,7 +419,7 @@ def test_add_layer_goes_through_the_SAME_builder_as_serve(frame, stop_server):
 
     added = serve([ServedLayer(_labels(), kind="image", name="em", frame=frame)])
     added.add_layer(layer)
-    later = [lyr for lyr in added.state()["layers"] if lyr["name"] == "seg"][0]
+    later = [layer for layer in added.state()["layers"] if layer["name"] == "seg"][0]
 
     assert later["type"] == at_serve["type"] == "segmentation", \
         "a uint8 label array, which neuroglancer would otherwise guess is an image"
@@ -431,12 +431,12 @@ def test_a_name_collision_is_renamed_not_shadowed(frame, stop_server):
     """neuroglancer keys a layer by name, so a second "dup" would shadow the first."""
     at_serve = serve([ServedLayer(_labels(), name="dup", frame=frame),
                       ServedLayer(_labels(), name="dup", frame=frame)])
-    assert [lyr["name"] for lyr in at_serve.state()["layers"]] == ["dup", "dup_1"]
+    assert [layer["name"] for layer in at_serve.state()["layers"]] == ["dup", "dup_1"]
 
     server = serve([ServedLayer(_labels(), name="dup", frame=frame)])
     server.add_layer(ServedLayer(_labels(), name="dup", frame=frame))
     assert list(server.volumes) == ["dup", "dup_1"], "insertion-ordered, newest last"
-    assert [lyr["name"] for lyr in server.state()["layers"]] == ["dup", "dup_1"]
+    assert [layer["name"] for layer in server.state()["layers"]] == ["dup", "dup_1"]
 
 
 def test_add_layer_does_not_move_the_view(frame, stop_server):
@@ -469,7 +469,7 @@ def test_a_piece_is_a_layer_input_everywhere(frame, stop_server):
 
     server = serve([em]).add_layer(seg)
 
-    assert [lyr["name"] for lyr in server.state()["layers"]] == ["em", "seg"], \
+    assert [layer["name"] for layer in server.state()["layers"]] == ["em", "seg"], \
         "named after the pieces, which is what `read_piece` puts there"
     assert server.volumes["seg"].volume_type == "segmentation", "and the kind travelled"
     assert server.volumes["em"].volume_type == "image"
