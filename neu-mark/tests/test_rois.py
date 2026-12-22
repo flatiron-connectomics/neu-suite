@@ -199,7 +199,7 @@ def test_cli_roi_source_labels_from_another_node_and_records_it(tmp_path, dvid_s
 @pytest.mark.parametrize("argv, match", [
     (["--rois", "ME(L)", "--roi-source", "dvid://dvid.example.org/846e3a/synapses"],
      r"--roi-source: .*names an instance.*dvid://dvid.example.org/846e3a"),
-    (["--roi-source", "dvid://dvid.example.org/846e3a"], "pass --rois too"),
+    (["--roi-source", "dvid://dvid.example.org/846e3a"], "pass one of them too"),
 ])
 def test_cli_roi_source_is_refused_without_a_node_or_without_rois(tmp_path, dvid_server,
                                                                   argv, match):
@@ -223,3 +223,71 @@ def test_cli_takes_a_roi_file(tmp_path, dvid_server, capsys):
 def test_a_comma_list_and_a_python_list_are_equivalent():
     assert nb.roi_set("ME(L), LO(L)") == ["ME(L)", "LO(L)"]
     assert nb.roi_set(["ME(L)", "LO(L)"]) == ["ME(L)", "LO(L)"]
+
+
+# --------------------------------------------------------------------------- #
+# excluding the synapses inside some ROIs
+# --------------------------------------------------------------------------- #
+def _neck_at_x11(monkeypatch):
+    """Only the PSD at x=11 is inside the excluded ROI; the T-bar at x=10 is not."""
+    def label(source, points, rois, **k):
+        out = points.reset_index(drop=True).copy()
+        out["roi"] = pd.Series([rois[0] if int(x) == 11 else pd.NA for x in out["x"]],
+                               dtype="string")
+        return {"points": out}
+
+    monkeypatch.setattr(ad, "label_point_rois", label)
+
+
+def test_exclude_rois_drops_the_elements_and_every_pair_touching_them(tmp_path, dvid_server,
+                                                                     monkeypatch):
+    from neu_vol.location import read_json
+
+    _neck_at_x11(monkeypatch)
+    out = str(tmp_path / "syn")
+    result = ops.fetch_points(_open(), out, [1, 2], exclude_rois=["neck"],
+                              write_connections=True)
+    points = io.read_table(out, "points")
+    rels = io.read_table(out, "relationships")
+    assert points["x"].tolist() == [10]
+    # the T-bar keeps its relationship to the unfetched PSD at x=99, and loses both
+    # directions of its pair with the excluded one
+    assert rels["to_x"].tolist() == [99]
+    assert 11 not in io.read_table(out, "connections")["post_x"].tolist()
+    excluded = read_json(out, "provenance.json")["run"]["excluded"]
+    assert excluded["rois"] == ["neck"]
+    assert (excluded["elements"], excluded["relationships"]) == (1, 2)
+    assert excluded["by_kind"] == {"PostSyn": 1}
+    assert result["match"] == ops._tables.match_rate(result["connections"])
+
+
+def test_without_exclude_rois_nothing_is_dropped_or_recorded(tmp_path, dvid_server):
+    from neu_vol.location import read_json
+
+    out = str(tmp_path / "syn")
+    ops.fetch_points(_open(), out, [1, 2])
+    assert len(io.read_table(out, "points")) == 2
+    assert read_json(out, "provenance.json")["run"].get("excluded") is None
+
+
+def test_cli_exclude_rois_reports_what_went(tmp_path, dvid_server, monkeypatch, capsys):
+    from neu_mark.cli import main
+
+    _neck_at_x11(monkeypatch)
+    main(["points", "--src", URL, "--out", str(tmp_path / "o"), "--bodies", "1,2",
+          "--exclude-rois", "neck"])
+    printed = capsys.readouterr().out
+    assert "excluded: 1 elements inside neck (1 PostSyn), 2 relationships" in printed
+    assert "points: 1 elements" in printed
+
+
+def test_cli_roi_source_serves_exclude_rois_alone(tmp_path, dvid_server, monkeypatch):
+    from neu_mark.cli import main
+    from neu_vol.location import read_json
+
+    _neck_at_x11(monkeypatch)
+    out = str(tmp_path / "o")
+    main(["points", "--src", URL, "--out", out, "--bodies", "1,2",
+          "--exclude-rois", "neck", "--roi-source", "dvid://dvid.example.org/846e3a"])
+    excluded = read_json(out, "provenance.json")["run"]["excluded"]
+    assert excluded["node"] == {"server": "dvid.example.org", "uuid": "846e3a"}

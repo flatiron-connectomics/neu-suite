@@ -377,6 +377,7 @@ def fetch_points(source: Mapping[str, Any], dst: str, bodies: Sequence[int] | No
                  threads: int = _dvid.DEFAULT_THREADS, fmt: str = "parquet",
                  drop_unmatched: bool = False, rois: Sequence[str] | None = None,
                  on_roi_overlap: str = "warn", roi_source: Mapping[str, Any] | None = None,
+                 exclude_rois: Sequence[str] | None = None,
                  write_connections: bool = False) -> dict[str, Any]:
     """Point annotations for ``bodies`` -> ``points`` + ``relationships`` tables.
 
@@ -390,6 +391,11 @@ def fetch_points(source: Mapping[str, Any], dst: str, bodies: Sequence[int] | No
 
     ``roi_source`` is the node whose ``rois`` label the points (default ``source``'s), for
     ROIs drawn on a later node than the points and body ids; the record names it.
+
+    ``exclude_rois`` drops every element inside those ROIs (read from ``roi_source`` too),
+    and every relationship and connection with an end there, before anything is labelled
+    or written: for regions whose detections are false, such as tissue the detector was
+    not trained on.
     """
     synced = _dvid.require_sync(source)
     if bodies is None:
@@ -401,11 +407,19 @@ def fetch_points(source: Mapping[str, Any], dst: str, bodies: Sequence[int] | No
                     source["instance"], len(bodies), threads, ", ".join(synced))
         result = _dvid.fetch_points(source, bodies, threads=threads)
     points, rels, match = result["points"], result["relationships"], result["match"]
+    conns = result["connections"]
+    if roi_source is None:
+        roi_source = source
+
+    excluded = None
+    if exclude_rois:
+        points, rels, conns, excluded = drop_points_in_rois(roi_source, points, rels, conns,
+                                                            exclude_rois)
+        excluded["node"] = {"server": roi_source["server"], "uuid": roi_source["uuid"]}
+        match = _tables.match_rate(conns)
 
     roi_stats = None
     if rois:
-        if roi_source is None:
-            roi_source = source
         # Only points get a `roi`: a relationship's two ends may be in different neuropils.
         labelled = _dvid.label_point_rois(roi_source, points, rois,
                                           on_overlap=on_roi_overlap)
@@ -426,19 +440,51 @@ def fetch_points(source: Mapping[str, Any], dst: str, bodies: Sequence[int] | No
            "elements": int(len(points)), "relationships": int(len(rels)),
            "match": match, "synced_to": synced,
            "drop_unmatched": drop_unmatched or None,
-           "rois": roi_stats,
+           "rois": roi_stats, "excluded": excluded,
            "failures": result["failures"] or None}
     record = _record(source, dst, run=run)
 
     written = [_io.write_table(points, dst, "points", fmt=fmt, metadata=record),
                _io.write_table(rels, dst, "relationships", fmt=fmt, metadata=record)]
     if write_connections:
-        written.append(_io.write_table(result["connections"], dst, "connections",
+        written.append(_io.write_table(conns, dst, "connections",
                                        fmt=fmt, metadata=record))
     _io.write_provenance(dst, record)
 
-    return {**result, "points": points, "relationships": rels, "rois": roi_stats,
+    return {**result, "points": points, "relationships": rels, "connections": conns,
+            "match": match, "rois": roi_stats, "excluded": excluded,
             "written": written, "record": record}
+
+
+def drop_points_in_rois(source: Mapping[str, Any], points, rels, conns,
+                        rois: Sequence[str]) -> tuple[Any, Any, Any, dict[str, Any]]:
+    """``(points, rels, conns, stats)`` without the elements inside ``rois``, nor any
+    relationship or connection with an end at one of their positions."""
+    import numpy as np
+    import pandas as pd
+
+    axes = list(_tables.AXES)
+    labelled = _dvid.label_point_rois(source, points, rois)["points"]
+    inside = labelled["roi"].notna().to_numpy()
+    gone = pd.MultiIndex.from_frame(points.loc[inside, axes].astype("int64"))
+
+    def at(frame, columns):
+        if not len(frame):
+            return np.zeros(0, bool)
+        values = frame[columns].astype("Float64").fillna(-1).astype("int64")
+        return pd.MultiIndex.from_frame(values.set_axis(axes, axis=1)).isin(gone)
+
+    rel_drop = at(rels, axes) | at(rels, [f"to_{a}" for a in axes])
+    conn_drop = at(conns, [f"pre_{a}" for a in axes]) | at(conns, [f"post_{a}" for a in axes])
+    kinds = points.loc[inside, "kind"].value_counts() if "kind" in points else {}
+    stats = {"rois": list(rois), "elements": int(inside.sum()),
+             "by_kind": {str(k): int(v) for k, v in dict(kinds).items()},
+             "relationships": int(rel_drop.sum()), "connections": int(conn_drop.sum())}
+    logger.info("excluded %d elements inside %s, with %d relationships and %d connections",
+                stats["elements"], ", ".join(rois), stats["relationships"],
+                stats["connections"])
+    return (points.loc[~inside].reset_index(drop=True), rels.loc[~rel_drop].reset_index(drop=True),
+            conns.loc[~conn_drop].reset_index(drop=True), stats)
 
 
 def annotation_source(dst: str, *, connections=None, points=None,

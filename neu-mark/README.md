@@ -179,6 +179,11 @@ Only the **points** table gets it. A relationship spans two points that may be i
 neuropils, so one column on it would have to pick a side; a join back to `points` answers
 either. `tables.body_roi_counts(points)` aggregates per body and kind.
 
+`--exclude-rois LIST` (same forms, read from the same node) drops every element inside those
+ROIs, and every relationship and connection with an end there, before anything is labelled or
+written. It is for regions whose detections are false, such as tissue the detector was not
+trained on; the provenance record counts what went.
+
 For segment-property rules, `segment-properties --synapses syn/` gives each body a
 `synapse_neuropils` column: the share of its pre, post and all synapses in each ROI,
 `{"pre": {"ME(L)": 0.62, ...}, "post": {...}, "all": {...}}`, largest first. With

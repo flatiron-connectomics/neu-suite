@@ -108,6 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "roi-layers layer. There is deliberately NO default: the "
                         "combined ROI volume is built by overwriting, so 'all of them' "
                         "would attribute a point to whichever containing ROI came last.")
+    q.add_argument("--exclude-rois", metavar="LIST", default=None,
+                   help="drop every synapse element inside these ROIs, and every "
+                        "relationship and connection with an end there, before anything "
+                        "is labelled or written: for regions whose detections are false. "
+                        "Same forms as --rois.")
     q.add_argument("--strict-rois", action="store_true",
                    help="refuse if the chosen ROIs overlap. By default overlap is allowed "
                         "and MEASURED: the later ROI wins, and the report says how many of "
@@ -116,7 +121,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "dataset has subtracted variants (INP(-ATL)(L), PENP(-AMMC)) "
                         "for that.")
     q.add_argument("--roi-source", metavar="URL", default=None,
-                   help="the DVID node to read --rois from, as dvid://SERVER/UUID or a "
+                   help="the DVID node to read --rois and --exclude-rois from, as "
+                        "dvid://SERVER/UUID or a "
                         "library name (default: "
                         "--src's node). For ROIs redrawn on a later node: the points and "
                         "their body ids still come from --src.")
@@ -640,8 +646,9 @@ def cmd_points(args) -> int:
     if args.roi_source:
         from .roi_layers import open_node
 
-        if not args.rois:
-            raise SystemExit("--roi-source says where --rois are read; pass --rois too.")
+        if not (args.rois or args.exclude_rois):
+            raise SystemExit("--roi-source says where --rois and --exclude-rois are read; "
+                             "pass one of them too.")
         try:
             roi_source, _ = open_node(_resolve_src(args.roi_source, "node", "--roi-source"),
                                       prefer_locked=bool(args.dvid_locked))
@@ -655,7 +662,15 @@ def cmd_points(args) -> int:
                               rois=_roi_list(args.rois),
                               on_roi_overlap="error" if args.strict_rois else "warn",
                               roi_source=roi_source,
+                              exclude_rois=_roi_list(args.exclude_rois),
                               write_connections=bool(args.connections), **kwargs)
+    excluded = result.get("excluded")
+    if excluded:
+        kinds = ", ".join(f"{n} {k}" for k, n in excluded["by_kind"].items())
+        print(f"excluded: {excluded['elements']} elements inside "
+              f"{', '.join(excluded['rois'])}" + (f" ({kinds})" if kinds else "")
+              + f", {excluded['relationships']} relationships, "
+              f"{excluded['connections']} connections")
     print(f"points: {len(result['points'])} elements, "
           f"{len(result['relationships'])} relationships")
     _report_rois(result.get("rois"))
