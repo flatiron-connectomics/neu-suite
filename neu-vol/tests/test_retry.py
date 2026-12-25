@@ -1,5 +1,9 @@
 """Transient-failure retry, and the backend cache that reduces exposure to it."""
 
+import os
+import subprocess
+import sys
+
 import pytest
 
 from neu_vol.retry import is_transient, with_retry
@@ -274,3 +278,41 @@ def test_recreating_a_volume_invalidates_the_cache(tmp_path):
     fresh = base.open_backend({"backend": "zarr3", "path": path})
     assert tuple(int(s) for s in fresh.shape) == (32, 32, 32), \
         "stale cached handle survived a delete_existing recreate"
+
+
+_SILENT_SERVER = """
+import socket, threading
+import neu_vol, tensorstore as ts
+server = socket.socket()
+server.bind(("127.0.0.1", 0))
+server.listen(8)
+kept = []
+def accept():
+    while True:
+        kept.append(server.accept())
+threading.Thread(target=accept, daemon=True).start()
+context = ts.Context({"http_request_retries": {"max_retries": 1}})
+store = ts.KvStore.open({"driver": "http", "base_url": "http://127.0.0.1:%d" % server.getsockname()[1]},
+                        context=context).result()
+try:
+    store.read("a").result(timeout=30)
+except Exception as e:
+    print(type(e).__name__, neu_vol.is_transient(e), flush=True)
+"""
+
+
+def _python(code, **env):
+    kept = {k: v for k, v in os.environ.items() if not k.startswith("TENSORSTORE_CURL_LOW_SPEED")}
+    return subprocess.run([sys.executable, "-c", code], env={**kept, **env}, text=True,
+                          capture_output=True, timeout=60, check=True).stdout.split()
+
+
+def test_a_connection_that_goes_silent_fails_with_an_error_that_is_retried():
+    assert _python(_SILENT_SERVER, TENSORSTORE_CURL_LOW_SPEED_TIME_SECONDS="1") == ["ValueError", "True"]
+
+
+def test_importing_neu_vol_sets_the_stall_timeout_and_keeps_the_users():
+    show = ("import os, neu_vol; print(os.environ['TENSORSTORE_CURL_LOW_SPEED_TIME_SECONDS'], "
+            "os.environ['TENSORSTORE_CURL_LOW_SPEED_LIMIT_BYTES'])")
+    assert all(int(v) > 0 for v in _python(show))
+    assert _python(show, TENSORSTORE_CURL_LOW_SPEED_TIME_SECONDS="7")[0] == "7"
