@@ -51,7 +51,7 @@ jobs:
           - {pkg: neu-glance, python: "3.12", deps: "../neu-lib ../blockrun ../neu-vol"}
           - {pkg: neu-draw,   python: "3.11", deps: "../neu-lib ../blockrun ../neu-vol"}
           - {pkg: neu-draw,   python: "3.12", deps: "../neu-lib ../blockrun ../neu-vol"}
-          - {pkg: neu-proc,   python: "3.12", deps: "../neu-lib"}
+          - {pkg: neu-proc,   python: "3.12", deps: "../neu-lib ../blockrun ../neu-vol", extras: ",volume"}
           - {pkg: neu-eval,   python: "3.12", deps: "../neu-lib ../blockrun ../neu-vol ../neu-proc", extras: ",report"}
           - {pkg: neu-recipe, python: "3.11", deps: ""}
           - {pkg: neu-recipe, python: "3.12", deps: ""}

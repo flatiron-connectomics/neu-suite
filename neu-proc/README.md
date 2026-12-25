@@ -4,7 +4,7 @@ Blockwise array processing for large 3D EM volumes: scipy / scikit-image filters
 Seung-lab label tools (cc3d, fastremap, fastmorph, edt, fill_voids), applied to whole arrays
 now and across a volume later.
 
-**Only `neu_proc.ops` exists so far, and it is deliberately the pure half.** The array
+**Most of it is `neu_proc.ops`, deliberately the pure half.** The array
 functions are the part that can be written, read and tested on their own; the halo, seam and
 reconcile machinery that makes them correct across block boundaries is designed in
 `NEU-PROC-PLAN.md` and not built. That is a phasing choice, not a stub: an op that works on
@@ -20,9 +20,40 @@ piece.apply(neu_proc.dust, min_voxels=50)              # or through a Piece
 ```
 
 
+## The command: `neu-proc separate-contacts`
+
+A segmentation that gives every voxel to a segment leaves no gap at a membrane, so where two
+neurites of one cell run side by side they are one object. Its mesh bridges them, its
+skeleton may take the shortcut, and distances along the cell come out too short. Given an
+affinity volume (high inside a neurite, low at membranes), this writes a copy of the
+segmentation with those contacts cut, to mesh and skeletonize in place of the original:
+
+```bash
+neu-proc separate-contacts --src /path/to/seg --affinity /path/to/affinity \
+    --dst /path/to/separated --allowlist bodies.csv --work-dir /path/to/work \
+    --threshold 180 --min-path 1500 --min-gap-path 1000 --config my-slurm.yaml --workers 48
+neu-morpho run --src /path/to/separated --mesh-scale 0 ...     # level 0 is the copied level
+```
+
+- **What is cut:** a contact through voxels at or below `--threshold` whose two sides are more
+  than `--min-path` nm apart along the cell. A bend pressed against itself nearby is left.
+- **What is not:** each part keeps its strongest link to the rest, so no branch comes off,
+  even where a thin neck looks like membrane. The cost is that a false contact stronger than
+  a real neck is the one kept.
+- **What changes in the copy:** it holds one level (`--level`, 1 by default), coarser than the
+  affinity. Voxels of separated parts that would touch there are thinned to background. Two
+  neurites too thin to thin are left touching, and counted in `touches_left`.
+- **What to check:** `contacts.csv` in the work directory lists every contact cut, with its
+  position in nm, its size, its affinity and the path between its sides. Look at them in a
+  viewer before trusting a threshold on a new dataset.
+
+It needs isotropic voxels, a whole cell in memory (2.4 GB for a neuron of 6.6 million
+affinity voxels, 32 GB for one of 86 million), and the package installed with its `volume`
+extra. A rerun with the same work directory resumes, and retries bodies that failed.
+
 ## What exists so far
 
-Four operations, a measurement module, and the two support modules under them. Top-level
+Four operations, separating an object from itself, a measurement module, and the two support modules under them. Top-level
 names resolve lazily (PEP 562), so `import neu_proc` pays for neither scipy nor cupy.
 
 ### `dilate(arr, method="edt", *, max_distance=None, gpu=None, **kwargs)`
@@ -114,6 +145,11 @@ well-formed array with tissue teleported across the volume.
 The frame does not come along. Shifting the voxels by one is the same statement as moving the
 origin one voxel the other way, so a physical shift is `piece.apply(..., frame=...)` one
 layer up; this layer is arrays in, arrays out.
+
+### `ops/self_contacts.py` — separating an object from itself
+
+`find_contacts` and `keep_apart`, what the command above runs per body. They take voxel lists
+rather than arrays, since the box around a large neuron does not fit in memory.
 
 ### `ops/measure.py` — component and label sizes
 

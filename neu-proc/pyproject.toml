@@ -28,10 +28,16 @@ dependencies = [
     "fastmorph>=1.8",
     "edt>=3",
     "fill-voids>=2",
+    "numba>=0.61",
 ]
 
 [project.optional-dependencies]
+# the `neu-proc` command, which reads and writes volumes
+volume = ["blockrun", "neu-vol"]
 dev = ["pytest"]
+
+[project.scripts]
+neu-proc = "neu_proc.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["neu_proc"]

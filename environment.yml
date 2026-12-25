@@ -60,6 +60,7 @@ dependencies:
 
   # neu-proc
   - scikit-image>=0.25
+  - numba>=0.61
 
   # neu-glance (colour parsing in shaders, progress bars in rendering)
   - matplotlib

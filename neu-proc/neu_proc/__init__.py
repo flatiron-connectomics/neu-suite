@@ -35,6 +35,7 @@ _EXPORTS: dict[str, str] = {
 #: checks this.
 _SUBMODULES: dict[str, str] = {
     "measure": "ops.measure",
+    "self_contacts": "ops.self_contacts",
 }
 
 __all__ = ["__version__", *sorted({*_EXPORTS, *_SUBMODULES})]
@@ -42,7 +43,7 @@ __all__ = ["__version__", *sorted({*_EXPORTS, *_SUBMODULES})]
 if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDE completion only
     # Editors and type checkers read this block (it never runs), so every lazy name
     # must be listed here as well; a test checks the two lists agree.
-    from .ops import measure  # noqa: F401
+    from .ops import measure, self_contacts  # noqa: F401
     from .ops.dilate import dilate  # noqa: F401
     from .ops.dust import dust  # noqa: F401
     from .ops.offset import offset  # noqa: F401
