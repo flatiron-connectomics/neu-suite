@@ -135,14 +135,15 @@ def open_kvstore(location: str | Mapping[str, Any], metadata: Mapping[str, Any],
     import tensorstore as ts
 
     from .location import ensure_credentials, join, to_kvstore
+    from .retry import store_call
 
     base = join(to_kvstore(location), *parts) if parts else dict(to_kvstore(location))
     base = ensure_credentials(base)
     path = str(base.get("path", ""))
     if path and not path.endswith("/"):
         base = {**base, "path": path + "/"}
-    return ts.KvStore.open({"driver": "neuroglancer_uint64_sharded",
-                            "base": base, "metadata": dict(metadata)}).result()
+    spec = {"driver": "neuroglancer_uint64_sharded", "base": base, "metadata": dict(metadata)}
+    return store_call(lambda: ts.KvStore.open(spec), label=f"open {path}")
 
 
 def clear(location: str | Mapping[str, Any], *parts: str) -> int:
@@ -152,14 +153,13 @@ def clear(location: str | Mapping[str, Any], *parts: str) -> int:
     ``.shard`` objects are removed, because a sharded mesh or skeleton shares its
     directory with the ``info`` that declares it.
     """
-    from .location import _kv, list_keys
+    from .location import delete, list_keys
 
     removed = 0
     for name in list_keys(location, *parts):
         if not name.endswith(".shard"):
             continue
-        store, resolved = _kv(location, *parts, name)
-        store.write(resolved, None).result()
+        delete(location, *parts, name)
         removed += 1
     return removed
 
@@ -179,23 +179,33 @@ def write_all(location: str | Mapping[str, Any], metadata: Mapping[str, Any],
     """
     import tensorstore as ts
 
+    from .retry import wait
+
     if replace:
         clear(location, *parts)
     kv = open_kvstore(location, metadata, *parts)
-    written = 0
-    with ts.Transaction() as txn:
+    written = nbytes = 0
+    txn = ts.Transaction()
+    try:
         scoped = kv.with_transaction(txn)
         for chunk_id, payload in entries:
             scoped[key(chunk_id)] = bytes(payload)
             written += 1
+            nbytes += len(payload)
+    except BaseException:
+        txn.abort()
+        raise
+    wait(txn.commit_async(), nbytes=nbytes, label=f"write {written} sharded entries")
     return written
 
 
 def read_one(location: str | Mapping[str, Any], metadata: Mapping[str, Any],
              chunk_id: int, *parts: str) -> bytes | None:
     """One entry by id, or ``None`` if absent. For tests and for spot-checking output."""
+    from .retry import store_call
+
     kv = open_kvstore(location, metadata, *parts)
-    result = kv.read(key(chunk_id)).result()
+    result = store_call(lambda: kv.read(key(chunk_id)), label=f"read entry {chunk_id}")
     return bytes(result.value) if result.state == "value" else None
 
 

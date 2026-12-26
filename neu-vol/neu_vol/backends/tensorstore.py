@@ -13,10 +13,11 @@ and reads with ``order="C"`` so canonical, C-contiguous arrays reach the engine.
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 import numpy as np
 
+from ..retry import StoreTimeout, store_call, wait, with_retry
 from .base import Region, register_backend
 
 TAGS = ("zarr3", "zarr2", "neuroglancer_precomputed")
@@ -85,15 +86,21 @@ def _rev(seq):
     return [int(v) for v in seq[::-1]]
 
 
-def _ts_open(ts_spec: dict) -> Any:
+def _ts_open(ts_spec: dict, **options: Any) -> Any:
     """``ts.open``, with the S3 driver's benign credential-chain lines filtered: they are
-    written while a store opens, so filtering here covers every caller."""
+    written while a store opens, so filtering here covers every caller.
+
+    Opening an existing store retries transient failures. Creating one does not: a repeat
+    after a half-finished attempt would fail with a misleading ``ALREADY_EXISTS``.
+    """
     import tensorstore as ts
 
     from ..logs import quiet_reads
 
     with quiet_reads():
-        return ts.open(ts_spec).result()
+        if ts_spec.get("create"):
+            return wait(ts.open(ts_spec, **options), label="create volume")
+        return store_call(lambda: ts.open(ts_spec, **options), label="open volume")
 
 
 class TensorStoreBackend:
@@ -237,13 +244,35 @@ class TensorStoreBackend:
     def read_chunks(self) -> tuple[int, ...]:
         return tuple(int(s) for s in self._view.chunk_layout.read_chunk.shape)
 
+    def _on_region(self, region: Region, start: Callable[[Any], Any], label: str) -> Any:
+        """Wait for ``start(view of region)``, retrying transient failures."""
+        def attempt():
+            view = self._view[region]
+            try:
+                return wait(start(view), label=label,
+                            nbytes=int(view.size) * view.dtype.numpy_dtype.itemsize)
+            except StoreTimeout:
+                self._reopen()
+                raise
+
+        return with_retry(attempt, label=label)
+
+    def _reopen(self) -> None:
+        """Swap in a new handle with its own chunk cache. On the old one, asking for the same
+        chunk again would wait on the request that never finished."""
+        import tensorstore as ts
+
+        self._store = _ts_open(self._store.spec().to_json(), context=ts.Context(), open=True)
+        self._view = self._canonical_view(self._store, self._tag)
+
     def read_region(self, region: Region) -> np.ndarray:
         # order="C" so the canonical view returns a C-contiguous array (the
         # reducers' reshape logic and cross-store writes depend on it).
-        return np.ascontiguousarray(self._view[region].read(order="C").result())
+        return np.ascontiguousarray(self._on_region(
+            region, lambda view: view.read(order="C"), f"read {region}"))
 
     def write_region(self, region: Region, data: np.ndarray) -> None:
-        self._view[region].write(data).result()
+        self._on_region(region, lambda view: view.write(data), f"write {region}")
 
     def is_region_stored(self, region: Region) -> bool:
         """True if ``region`` is already fully written (authoritative, for verify).
@@ -254,7 +283,8 @@ class TensorStoreBackend:
         where one engine block == one chunk, which is our S3 case).
         """
         if self._tag == "zarr3":
-            stats = self._view[region].storage_statistics(query_fully_stored=True).result()
+            stats = self._on_region(region, lambda view: view.storage_statistics(
+                query_fully_stored=True), f"check {region}")
             return bool(stats.fully_stored)
         # neuroglancer_precomputed chunk key is global (voxel_offset-based); the
         # region is 0-based (post-translate), so add voxel_offset back:
@@ -263,7 +293,8 @@ class TensorStoreBackend:
         vx, vy, vz = sm.get("voxel_offset", [0, 0, 0])
         (z0, z1), (y0, y1), (x0, x1) = [(s.start, s.stop) for s in region[-3:]]
         key = (f"{sm['key']}/{vx + x0}-{vx + x1}_{vy + y0}-{vy + y1}_{vz + z0}-{vz + z1}")
-        return self._store.kvstore.read(key).result().state == "value"
+        return store_call(lambda: self._store.kvstore.read(key),
+                          label=f"check {key}").state == "value"
 
     def _precomputed_scale_meta(self) -> dict:
         if self._scale_key_cache is None:

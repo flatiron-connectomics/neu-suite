@@ -92,7 +92,8 @@ def local_path(location: str | Mapping[str, Any]) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Byte / JSON I/O over a kvstore: one code path for local files and object stores.
+# Byte / JSON I/O over a kvstore: one code path for local files and object stores. Each
+# operation retries transient failures (`neu_vol.retry`).
 # The file driver creates missing parent directories on write.
 # --------------------------------------------------------------------------- #
 def ensure_credentials(kvstore: Mapping[str, Any]) -> dict[str, Any]:
@@ -125,10 +126,12 @@ def _open_store(kvstore: Mapping[str, Any]):
     store = _STORES.get(cache_key)
     if store is None:
         from .logs import quiet_reads
+        from .retry import store_call
 
         # The S3 driver's benign credential-chain lines are written during the open.
         with quiet_reads():
-            store = ts.KvStore.open(ensure_credentials(kvstore)).result()
+            store = store_call(lambda: ts.KvStore.open(ensure_credentials(kvstore)),
+                               label=f"open {kvstore.get('path', '')}")
         _STORES[cache_key] = store
     return store
 
@@ -145,10 +148,17 @@ def _kv(location: str | Mapping[str, Any], *parts: str):
     return _open_store(kv), key
 
 
+def _read(location: str | Mapping[str, Any], *parts: str, nbytes: int = 0,
+          **options: Any):
+    from .retry import store_call
+
+    store, key = _kv(location, *parts)
+    return store_call(lambda: store.read(key, **options), label=f"read {key}", nbytes=nbytes)
+
+
 def read_bytes(location: str | Mapping[str, Any], *parts: str) -> bytes | None:
     """Read one object; ``None`` if it does not exist."""
-    store, key = _kv(location, *parts)
-    result = store.read(key).result()
+    result = _read(location, *parts)
     return bytes(result.value) if result.state == "value" else None
 
 
@@ -159,15 +169,29 @@ def read_range(location: str | Mapping[str, Any], start: int, end: int,
     A range reaching past the end of the object raises ``OUT_OF_RANGE`` (a ``ValueError``)
     on both the file and S3 drivers. On an object store this is an HTTP Range request.
     """
-    store, key = _kv(location, *parts)
-    result = store.read(key, byte_range=slice(int(start), int(end))).result()
+    result = _read(location, *parts, nbytes=int(end) - int(start),
+                   byte_range=slice(int(start), int(end)))
     return bytes(result.value) if result.state == "value" else None
 
 
 def write_bytes(location: str | Mapping[str, Any], data: bytes, *parts: str) -> None:
     """Write one object, creating parent directories for the file driver."""
+    from .retry import store_call
+
     store, key = _kv(location, *parts)
-    store.write(key, bytes(data)).result()
+    store_call(lambda: store.write(key, bytes(data)), label=f"write {key}", nbytes=len(data))
+
+
+def delete(location: str | Mapping[str, Any], *parts: str) -> None:
+    """Delete one object; not an error if it does not exist."""
+    from .retry import store_call
+
+    store, key = _kv(location, *parts)
+    store_call(lambda: store.write(key, None), label=f"delete {key}")
+
+
+#: Seconds allowed for a listing, which enumerates the whole prefix.
+LIST_TIMEOUT = 3600.0
 
 
 def list_keys(location: str | Mapping[str, Any], *parts: str,
@@ -179,10 +203,12 @@ def list_keys(location: str | Mapping[str, Any], *parts: str,
     about one object, probe it by name with :func:`exists`; to bound a listing, list a
     narrower prefix.
     """
+    from .retry import store_call
+
     kv = join(to_kvstore(location), *parts) if parts else dict(to_kvstore(location))
     store = _open_store(as_directory(kv))
     out: list[str] = []
-    for key in store.list().result():
+    for key in store_call(store.list, label=f"list {kv.get('path', '')}", seconds=LIST_TIMEOUT):
         out.append(key.decode() if isinstance(key, bytes) else str(key))
         if limit is not None and len(out) >= limit:
             break
@@ -191,8 +217,7 @@ def list_keys(location: str | Mapping[str, Any], *parts: str,
 
 def exists(location: str | Mapping[str, Any], *parts: str) -> bool:
     """True if the object exists. One request; safe against object stores."""
-    store, key = _kv(location, *parts)
-    return store.read(key).result().state == "value"
+    return _read(location, *parts).state == "value"
 
 
 def read_json(location: str | Mapping[str, Any], *parts: str):

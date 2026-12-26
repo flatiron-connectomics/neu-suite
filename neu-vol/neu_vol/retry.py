@@ -13,6 +13,12 @@ A failed hostname lookup is the node's resolver rather than the store, and such 
 outage outlasts the ~15 s the default attempts cover, so it is retried until
 ``outage_budget`` seconds of backoff have been spent instead.
 
+:mod:`neu_vol.location` and the tensorstore backend retry their own opens, reads and writes,
+so a single one of those needs no wrapping. They wait on TensorStore through :func:`wait`,
+which gives up on an operation that never finishes; so must any new code that calls
+TensorStore directly (:func:`store_call` does both). Wrap a larger unit, such as a block, to repeat
+it whole: the calls inside then leave the retrying to it, so attempts do not multiply.
+
 Only wrap operations that are safe to repeat: writing a block to the same region is;
 appending to a manifest is not.
 """
@@ -20,13 +26,23 @@ appending to a manifest is not.
 from __future__ import annotations
 
 import logging
+import os
 import random
+import threading
 import time
 from typing import Any, Callable, TypeVar
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+_active = threading.local()             # .inside: this thread is in a with_retry call
+
+#: Environment variable overriding ``STORE_TIMEOUT``, in seconds; 0 waits forever.
+STORE_TIMEOUT_ENV = "NEU_STORE_TIMEOUT"
+STORE_TIMEOUT = 300.0
+#: Bytes per second below which a transfer counts as stuck: a large one gets longer.
+SLOWEST_TRANSFER = 1e6
 
 # Checked FIRST — these will not fix themselves, so retrying only wastes time.
 PERMANENT_MARKERS = (
@@ -93,6 +109,45 @@ def is_transient(exc: BaseException) -> bool:
     return any(m in msg for m in TRANSIENT_MARKERS)
 
 
+class StoreTimeout(TimeoutError):
+    """A store operation that did not finish within its time limit. Transient."""
+
+
+def wait(future: Any, *, nbytes: int = 0, label: str = "", seconds: float | None = None) -> Any:
+    """``future.result()`` for a TensorStore future, raising :class:`StoreTimeout` if it takes
+    longer than ``seconds`` (default ``STORE_TIMEOUT``) plus the time ``nbytes`` would need at
+    ``SLOWEST_TRANSFER``.
+
+    TensorStore's own stall timeout covers a connection that goes silent mid-transfer, but
+    not one that stalls while it is being set up, which it would wait on forever.
+    """
+    limit = float(os.environ.get(STORE_TIMEOUT_ENV) or STORE_TIMEOUT)
+    if limit <= 0:
+        return future.result()
+    limit = max(limit, seconds or 0) + nbytes / SLOWEST_TRANSFER
+    start = time.monotonic()
+    try:
+        return future.result(timeout=limit)
+    except TimeoutError:
+        if time.monotonic() - start < limit * 0.9:
+            raise                                   # the operation's own error, not ours
+        future.cancel()
+        raise StoreTimeout(f"DEADLINE_EXCEEDED: {label or 'store operation'} not finished "
+                           f"after {limit:.0f}s") from None
+
+
+def store_call(start: Callable[[], Any], *, label: str = "", nbytes: int = 0,
+               seconds: float | None = None) -> Any:
+    """Start a TensorStore operation, :func:`wait` for it, and retry transient failures.
+
+    ``start`` returns the future and is called again for each attempt. For chunk data use
+    the backend's ``read_region`` / ``write_region``, which also reopen the volume: a chunk
+    request repeated on the same handle joins the one that is stuck.
+    """
+    return with_retry(lambda: wait(start(), nbytes=nbytes, label=label, seconds=seconds),
+                      label=label)
+
+
 def with_retry(fn: Callable[[], T], *, attempts: int = 5, base_delay: float = 1.0,
                max_delay: float = 30.0, label: str = "", jitter: bool = True,
                outage_budget: float = 120.0) -> T:
@@ -103,10 +158,16 @@ def with_retry(fn: Callable[[], T], *, attempts: int = 5, base_delay: float = 1.
     ``attempts`` until the backoff waited reaches ``outage_budget`` seconds. ``jitter``
     spreads retries across concurrent workers, so many workers hitting one throttle do
     not all return at once.
+
+    Inside another ``with_retry`` on the same thread, ``fn`` is called once and the outer
+    call does the retrying.
     """
+    if getattr(_active, "inside", False):
+        return fn()
     delay, waited, attempt = base_delay, 0.0, 0
     while True:
         attempt += 1
+        _active.inside = True
         try:
             return fn()
         except Exception as exc:                    # noqa: BLE001 - classified below
@@ -123,3 +184,5 @@ def with_retry(fn: Callable[[], T], *, attempts: int = 5, base_delay: float = 1.
             time.sleep(wait)
             waited += wait
             delay = min(delay * 2, max_delay)
+        finally:
+            _active.inside = False

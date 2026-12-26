@@ -9,7 +9,6 @@ The attribute schema (``{"ome": {"version": "0.5",
 
 from __future__ import annotations
 
-import json
 from typing import Any, Mapping, Sequence
 
 # Map short unit strings to OME/UDUNITS names accepted by the 0.5 spec.
@@ -86,13 +85,7 @@ def write_group_metadata(kvstore: Mapping[str, Any], attrs: Mapping[str, Any]) -
     ``{"driver": "file", "path": "/.../vol.zarr"}``), so this works uniformly for
     file / s3 / gcs stores.
     """
-    import tensorstore as ts
+    from .location import write_json
 
-    # kvstore 'path' is a raw key prefix; ensure a trailing separator so the
-    # "zarr.json" key isn't concatenated onto the group name.
-    spec = dict(kvstore)
-    if "path" in spec and not str(spec["path"]).endswith("/"):
-        spec["path"] = str(spec["path"]) + "/"
-    kv = ts.KvStore.open(spec).result()
     group_meta = {"zarr_format": 3, "node_type": "group", "attributes": dict(attrs)}
-    kv.write("zarr.json", json.dumps(group_meta, indent=2).encode()).result()
+    write_json(kvstore, group_meta, "zarr.json")

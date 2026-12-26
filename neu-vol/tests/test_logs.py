@@ -78,7 +78,7 @@ def test_stderr_is_restored_after_an_exception(capfd):
 class _Opened:
     """What a tensorstore open returns: a future whose result is the store."""
 
-    def result(self):
+    def result(self, timeout=None):
         return object()
 
 
