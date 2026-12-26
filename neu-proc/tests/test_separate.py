@@ -165,4 +165,20 @@ def test_the_command(volumes, capsys):
     assert cli.main(args) == 0
     assert _is_separated(volumes)
     assert cli.main(["progress", str(volumes / "work")]) == 0
-    assert "bodies 2 of 2 (0 failed)" in capsys.readouterr().out
+    rows = [line.split() for line in capsys.readouterr().out.splitlines() if "%" in line]
+    assert [row[0] for row in rows] == ["scan", "separate", "write"]
+    assert all(row[-1] == "100.0%" for row in rows)
+
+
+def test_progress_partway_and_with_a_body_that_is_not_in_the_volume(volumes, capsys):
+    p = _plan(volumes, bodies=(BODY, OTHER, 999_999))
+    work = separate.Work(p)
+    work.close()
+    done = separate.progress(volumes / "work")
+    assert done["blocks_scanned"] == 0 < done["blocks"]
+    assert done["bodies"] == 3 and done["blocks_to_write"] is None
+    separate.run(p)
+    done = separate.progress(volumes / "work")
+    assert done["blocks_scanned"] == done["blocks"]
+    assert (done["bodies_done"], done["bodies_absent"]) == (2, 1)
+    assert done["blocks_written"] == done["blocks_to_write"] > 0

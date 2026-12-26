@@ -52,7 +52,8 @@ class Settings:
 @dataclass(frozen=True)
 class Plan:
     """A checked run. ``fine`` and ``level`` are the source's levels that are read, the
-    first on the affinity's grid and the second ``factor`` times coarser, written out."""
+    first on the affinity's grid and the second ``factor`` times coarser, written out.
+    ``limit`` is the part of the finer grid that both volumes cover."""
 
     src: str
     affinity: str
@@ -65,6 +66,7 @@ class Plan:
     factor: int
     voxel_nm: float
     shape: tuple[int, int, int]
+    limit: tuple[int, int, int]
     origin_nm: tuple[float, float, float]
     cell: int = CELL
 
@@ -103,6 +105,7 @@ def plan(src: str, affinity: str, dst: str, *, work_dir: str | Path, bodies: Ite
     return Plan(src=src, affinity=affinity, dst=dst, work_dir=Path(work_dir), bodies=bodies,
                 settings=settings, fine=fine.index, level=level, factor=round(factor[0]),
                 voxel_nm=float(aff.voxel_size[0]), shape=tuple(out.shape),
+                limit=tuple(min(a, b) for a, b in zip(fine.shape, aff.shape)),
                 origin_nm=tuple(out.origin_nm), cell=cell)
 
 
@@ -203,8 +206,8 @@ class Work:
         from blockrun import iter_blocks
 
         done = set(self._column("SELECT block FROM scanned"))
-        unit = self.p.cell * max(1, TASK // self.p.cell)
-        return [b for b in iter_blocks(self.p.shape, (unit,) * 3) if _key(b.index) not in done]
+        return [b for b in iter_blocks(self.p.shape, (_scan_unit(self.p.cell),) * 3)
+                if _key(b.index) not in done]
 
     def add_cells(self, results) -> None:
         with self.con:
@@ -281,11 +284,14 @@ class Work:
             for k, i in enumerate(index):
                 drops.setdefault(tuple(i.tolist()), []).append(at[which.ravel() == k])
         done = dict(self.con.execute("SELECT block, dropped FROM written"))
-        tasks = []
+        tasks, blocks = [], 0
         for b in iter_blocks(self.p.shape, tuple(unit.tolist())):
             at = np.concatenate(drops.get(tuple(b.index), [np.zeros((0, 3), "<i4")]))
+            blocks += 1
             if done.get(_key(b.index)) != len(at):
                 tasks.append((b, at))
+        with self.con:
+            self.con.execute("INSERT OR REPLACE INTO meta VALUES ('write_blocks', ?)", (blocks,))
         return tasks
 
     def has_written(self) -> bool:
@@ -294,6 +300,11 @@ class Work:
     def add_written(self, results) -> None:
         with self.con:
             self.con.executemany("INSERT OR REPLACE INTO written VALUES (?, ?)", results)
+
+
+def _scan_unit(cell: int) -> int:
+    """Edge of a scan block: about ``TASK`` voxels, in whole cells."""
+    return cell * max(1, TASK // cell)
 
 
 def _key(index) -> str:
@@ -306,11 +317,9 @@ def _key(index) -> str:
 def _read(volume: str, level: int, region) -> np.ndarray:
     from neu_vol import scale_spec
     from neu_vol.backends.base import open_backend
-    from neu_vol.retry import with_retry
 
     region = tuple(slice(int(s.start), int(s.stop)) for s in region)
-    data = with_retry(lambda: np.asarray(open_backend(scale_spec(volume, level)).read_region(region)),
-                      label=f"read {region}")
+    data = open_backend(scale_spec(volume, level)).read_region(region)
     return data.reshape([s.stop - s.start for s in region])      # drops a channel axis of one
 
 
@@ -339,19 +348,16 @@ def _separate(task, *, p: Plan, threads: int) -> dict:
 
 
 def _separate_body(body: int, cells: np.ndarray, p: Plan, threads: int) -> dict:
-    from neu_vol import read_scales
-
     from .ops.self_contacts import find_contacts, keep_apart
 
     s, factor = p.settings, p.factor
-    limit = np.minimum(read_scales(p.src)[p.fine].shape, read_scales(p.affinity)[0].shape)
 
     def one(cell):
         lo = cell * p.cell
         box = [slice(a, min(a + p.cell, n)) for a, n in zip(lo, p.shape)]
         coarse = np.argwhere(_read(p.src, p.level, box) == body) + lo
         lo = lo * factor
-        box = [slice(a, min(a + p.cell * factor, n)) for a, n in zip(lo, limit)]
+        box = [slice(a, min(a + p.cell * factor, n)) for a, n in zip(lo, p.limit)]
         if any(b.stop <= b.start for b in box):
             return coarse, np.zeros((0, 3), int), None
         inside = _read(p.src, p.fine, box) == body
@@ -401,30 +407,36 @@ def _create(p: Plan, work: Work) -> None:
 def _write(task, *, p: Plan) -> tuple[str, int]:
     from neu_vol import scale_spec
     from neu_vol.backends.base import open_backend
-    from neu_vol.retry import with_retry
 
     block, drop = task
     data = _read(p.src, p.level, block.region)
     if data.any():
         data = np.array(data)
         data[tuple((drop - [s.start for s in block.region]).T)] = 0
-        with_retry(lambda: open_backend(scale_spec(p.dst, 0)).write_region(block.region, data),
-                   label=f"write block {block.index}")
+        open_backend(scale_spec(p.dst, 0)).write_region(block.region, data)
     return _key(block.index), len(drop)
 
 
 def progress(work_dir: str | Path) -> dict:
-    """How far a run has got, from its work directory."""
+    """How far a run has got, from its work directory. A total not known yet is ``None``."""
     path = Path(work_dir) / "contacts.db"
     if not path.exists():
         raise FileNotFoundError(f"no contacts.db in {work_dir}")
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
         meta = dict(con.execute("SELECT key, value FROM meta"))
+        run = json.loads(meta["run"])
         count = lambda q: con.execute(f"SELECT COUNT(*) FROM {q}").fetchone()[0]  # noqa: E731
-        return {"bodies": len(json.loads(meta["bodies"])), "blocks_scanned": count("scanned"),
+        unit = _scan_unit(run["cell"])
+        done = {"blocks": int(np.prod([-(-n // unit) for n in run["shape"]])),
+                "blocks_scanned": count("scanned"),
+                "bodies": len(json.loads(meta["bodies"])), "bodies_absent": 0,
                 "bodies_done": count("bodies WHERE error IS NULL"),
                 "bodies_failed": count("bodies WHERE error IS NOT NULL"),
+                "blocks_to_write": int(meta["write_blocks"]) if "write_blocks" in meta else None,
                 "blocks_written": count("written")}
+        if done["blocks_scanned"] >= done["blocks"]:
+            done["bodies_absent"] = done["bodies"] - count("(SELECT DISTINCT body FROM cells)")
+        return done
     finally:
         con.close()

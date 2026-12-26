@@ -99,11 +99,18 @@ def _separate(args) -> int:
 
 
 def _progress(args) -> int:
+    from blockrun import progress_line
+
     from .separate import progress
 
     done = progress(args.work_dir)
-    print(f"scanned {done['blocks_scanned']} blocks; bodies {done['bodies_done']} of {done['bodies']}"
-          f" ({done['bodies_failed']} failed); wrote {done['blocks_written']} blocks")
+    print(progress_line("scan", "block", done["blocks_scanned"], done["blocks"]))
+    print(progress_line("separate", "body", done["bodies_done"],
+                        done["bodies"] - done["bodies_absent"]))
+    for state in ("failed", "absent"):
+        if done[f"bodies_{state}"]:
+            print(f"{'':17} {done[f'bodies_{state}']} {state}")
+    print(progress_line("write", "block", done["blocks_written"], done["blocks_to_write"]))
     return 0
 
 
