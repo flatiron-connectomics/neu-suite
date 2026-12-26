@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import copy
+import os
 import shlex
+import signal
+import subprocess
 import sys
+import time
 import types
 
 import dask
@@ -12,7 +16,8 @@ import pytest
 import yaml
 
 from blockrun import dask_config as dc
-from blockrun.dask_runner import start_dask, worker_config_exports
+from blockrun import dask_runner
+from blockrun.dask_runner import _stop_signals_raise, start_dask, worker_config_exports
 
 
 def _leaves(node, prefix=""):
@@ -65,3 +70,78 @@ def test_start_dask_puts_the_exports_in_the_slurm_job_script(config, monkeypatch
     assert "export OMP_NUM_THREADS=1" in prologue
     assert "export DASK_DISTRIBUTED__WORKER__MEMORY__PAUSE=False" in prologue
     assert "export DASK_DISTRIBUTED__WORKER__MEMORY__TERMINATE=False" in prologue
+
+
+_STOPPED_RUN = """
+import sys, time
+import dask_jobqueue, distributed
+
+class Cluster(distributed.LocalCluster):
+    def __init__(self, **kwargs):
+        super().__init__(n_workers=0, processes=False, dashboard_address=None)
+    def scale(self, n):
+        print("submitted", flush=True)
+    def close(self, *args, **kwargs):
+        time.sleep(0.5)                     # long enough for a second signal to interrupt
+        print("cancelled", flush=True)
+        return super().close(*args, **kwargs)
+
+dask_jobqueue.SLURMCluster = Cluster
+from blockrun.dask_runner import start_dask
+with start_dask(1, sys.argv[1], wait_timeout=float(sys.argv[2])):
+    print("running", flush=True)
+    time.sleep(30)
+"""
+
+
+@pytest.mark.parametrize("signals, wait, stop_at", [
+    (["SIGINT", "SIGTERM"], 0.1, "running"),          # Ctrl-C through a recipe
+    (["SIGTERM"], 0.1, "running"),                    # kill
+    (["SIGHUP", "SIGHUP"], 0.1, "running"),           # a closed terminal
+    (["SIGTERM"], 30, "submitted"),                   # before any worker has started
+])
+def test_a_stopped_run_cancels_its_jobs(config, tmp_path, signals, wait, stop_at):
+    cfg = tmp_path / "slurm.yaml"
+    cfg.write_text(yaml.safe_dump(config))
+    process = subprocess.Popen([sys.executable, "-c", _STOPPED_RUN, str(cfg), str(wait)],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        for line in process.stdout:
+            if line.strip() == stop_at:
+                break
+        for name in signals:
+            process.send_signal(getattr(signal, name))
+            time.sleep(0.2)
+        rest, _ = process.communicate(timeout=20)
+    finally:
+        process.kill()
+    assert "cancelled" in rest
+    assert process.returncode != 0
+
+
+def test_a_stop_that_is_swallowed_is_raised_again_until_the_cleanup(monkeypatch):
+    monkeypatch.setattr(dask_runner, "_STOP_AGAIN", 0.05)
+    raised = 0
+    with pytest.raises(SystemExit):
+        with _stop_signals_raise() as cleaning_up:
+            try:
+                try:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    time.sleep(5)
+                except SystemExit:
+                    raised += 1
+                time.sleep(5)
+            finally:
+                cleaning_up()
+                raised += 1
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(0.2)
+                raised += 1
+    assert raised == 3
+
+
+def test_start_dask_puts_the_signal_handlers_back(tmp_path):
+    before = [signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)]
+    with _stop_signals_raise():
+        assert signal.getsignal(signal.SIGTERM) is not before[1]
+    assert [signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)] == before
