@@ -30,6 +30,8 @@ COMMANDS = [
     ("neu-mark", "neu_mark.cli", "DVID annotations into tables: synapses and other "
                                       "point annotations, per-body records"),
     ("neu-glance", "neu_glance.cli", "neuroglancer states, annotation layers and links"),
+    ("neu-proc", "neu_proc.cli", "operations over a whole volume: cutting neurons apart where "
+                                      "they touch themselves"),
     ("neu-eval", "neu_eval.cli", "comparison metrics against a reference labeling, and "
                                       "a located list of the disagreements"),
     ("neu-recipe", "neu_recipe.cli", "run a recipe of these commands, with a record of "
@@ -84,9 +86,9 @@ PACKAGES = [
      "Everything a remote viewer consumes: states, layers, links, shaders.",
      "`state.build_state`, `layers`, `shaders`, `sources`, `movie`"),
     ("neu-proc", "neu_proc",
-     "Array processing: filters, label tools and distance transforms. Only the pure "
-     "array-in-array-out half so far.",
-     "`dilate`, `dust`, `ops.kernels`, `ops.backend`"),
+     "Array processing: filters, label tools and distance transforms, array in and array "
+     "out, and separating bodies from themselves over a whole volume.",
+     "`dilate`, `dust`, `self_contacts`, `separate`, `ops.kernels`, `ops.backend`"),
     ("neu-eval", "neu_eval",
      "Comparing a segmentation against a reference labeling: the metrics, and where "
      "the two disagree.",
@@ -349,6 +351,11 @@ def neu_mark_parser() -> argparse.ArgumentParser:
 def neu_glance_parser() -> argparse.ArgumentParser:
     """Target of the ``argparse`` directive on the neu-glance page."""
     return documented_parser("neu_glance.cli")
+
+
+def neu_proc_parser() -> argparse.ArgumentParser:
+    """Target of the ``argparse`` directive on the neu-proc page."""
+    return documented_parser("neu_proc.cli")
 
 
 def neu_eval_parser() -> argparse.ArgumentParser:

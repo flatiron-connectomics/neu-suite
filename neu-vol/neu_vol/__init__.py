@@ -5,7 +5,14 @@ See the README for what it does, and blockrun's docs/dask-slurm.md for the
 orchestration background.
 """
 
+import os as _os
+
 __version__ = "0.1.0"
+
+# tensorstore waits forever on a connection that goes silent unless these are set before its
+# first request. It then retries the request, and `with_retry` retries the error it raises.
+_os.environ.setdefault("TENSORSTORE_CURL_LOW_SPEED_TIME_SECONDS", "60")
+_os.environ.setdefault("TENSORSTORE_CURL_LOW_SPEED_LIMIT_BYTES", "1")
 
 # `BBox` and grid arithmetic live in `neu_lib`, and `block_map` / `start_dask` in
 # `blockrun`; they are not re-exported here, so each name has one import path.

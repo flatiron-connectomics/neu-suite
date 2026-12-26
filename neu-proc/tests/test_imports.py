@@ -31,8 +31,15 @@ def test_importing_ops_pulls_in_no_store_and_no_dask():
 
 def test_importing_the_package_pays_for_no_algorithm_library():
     loaded = _modules_after("import neu_proc")
-    for heavy in ("scipy", "skimage", "cc3d", "fastmorph", "edt", "fill_voids", "dask"):
+    for heavy in ("scipy", "skimage", "cc3d", "fastmorph", "edt", "fill_voids",
+                  "numba", "dask"):
         assert heavy not in loaded, f"`import neu_proc` pulled in {heavy}"
+
+
+def test_the_cli_starts_without_the_heavy_imports():
+    loaded = _modules_after("import neu_proc.cli; neu_proc.cli.build_parser()")
+    for heavy in ("tensorstore", "dask", "distributed", "numba", "scipy", "neu_vol"):
+        assert heavy not in loaded, f"`import neu_proc.cli` pulled in {heavy}"
 
 
 def test_kernels_needs_no_scipy():

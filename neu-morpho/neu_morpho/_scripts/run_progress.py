@@ -29,6 +29,8 @@ import os
 import time
 from collections import Counter
 
+from blockrun import progress_bar, progress_line
+
 from neu_morpho import run_records
 
 # The two-stage ops key their manifest groups by pipeline phase. Stage 1 is per
@@ -125,14 +127,6 @@ def _estimate(times: list[float], remaining: int, now: float) -> str | None:
     return f"{rate:,.1f}/min over the last {window:.0f} min: {when} left"
 
 
-def _bar(done: int, total: int | None, width: int = 24) -> str:
-    if not total:
-        return ""
-    frac = min(1.0, done / total)
-    filled = int(frac * width)
-    return f"[{'#' * filled}{'.' * (width - filled)}] {100 * frac:5.1f}%"
-
-
 def _store_bodies(path: str) -> int | None:
     """How many bodies stage 1 produced fragments for — stage 2's denominator.
 
@@ -216,10 +210,8 @@ def _report(work: str, plan: dict, snap: dict[str, Counter],
                 total = recorded.get(group_pattern)
             if total is None and store and s1_complete:
                 total = _store_bodies(os.path.join(work, store))
-            label = f"{group_pattern:11s} {unit:5s}"
             detail = "  ".join(f"{s}={n}" for s, n in sorted(g.items()))
-            print(f"  {label} {done:>7}/{total if total else '?':>7}  "
-                  f"{_bar(done, total)}")
+            print(f"  {progress_line(group_pattern, unit, done, total)}")
             print(f"  {'':17} {detail}" + (f"   <-- {failed} FAILED" if failed else ""))
             eta = _estimate(_match_times((times or {}).get(stage, {}), group_pattern),
                             total - done, time.time()) if total else None
@@ -237,7 +229,7 @@ def _report(work: str, plan: dict, snap: dict[str, Counter],
             done = sum(n for st, n in g.items() if st in DONE)
             state = "done" if done >= s["blocks"] else ("active" if done else "pending")
             print(f"    scale {s['scale']}  {done:>7}/{s['blocks']:>7}  "
-                  f"{_bar(done, s['blocks'])}  {state}")
+                  f"{progress_bar(done, s['blocks'])}  {state}")
     return done_now
 
 

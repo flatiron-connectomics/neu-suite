@@ -2,8 +2,8 @@
 
 The config's first ``jobqueue`` key selects the cluster type: ``local`` ->
 LocalCluster, ``slurm`` -> SLURMCluster (``scale`` submits sbatch). The client
-process must stay alive for the whole run; on exit the cluster (and its SLURM jobs)
-are torn down.
+process must stay alive for the whole run; on exit, including Ctrl-C, ``kill`` and a
+closed terminal, the cluster (and its SLURM jobs) are torn down.
 
 Config loading — bundled templates, layered overrides, key validation — lives in
 :mod:`blockrun.dask_config`.
@@ -13,8 +13,12 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import shlex
-from typing import Any, Iterator, Mapping, Sequence
+import signal
+import sys
+import threading
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 import dask
 from dask.distributed import Client
@@ -60,6 +64,55 @@ def worker_config_exports(config: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+#: Seconds after which a stop that has not reached the cleanup is raised again.
+_STOP_AGAIN = 5.0
+
+
+@contextlib.contextmanager
+def _stop_signals_raise() -> Iterator[Callable[[], None]]:
+    """Within the block, Ctrl-C, SIGTERM and SIGHUP raise, so ``finally`` clauses run.
+
+    Python does that for Ctrl-C only; the others end the process at once, leaving SLURM jobs
+    behind. Yields a function to call when the cleanup starts: from then on the signals are
+    ignored, so that a second one cannot cut it short (neu-recipe sends SIGTERM to a step that
+    Ctrl-C has already reached). Until then SIGTERM and SIGHUP are repeated, since an exception
+    raised inside a callback, such as a garbage collection hook of dask's, is lost.
+    A signal the process ignores (SIGHUP under ``nohup``) stays ignored.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield lambda: None                          # only the main thread may set handlers
+        return
+    cleaning = threading.Event()
+
+    def repeat(signum):
+        while not cleaning.wait(_STOP_AGAIN):
+            os.kill(os.getpid(), signum)
+
+    def stop(signum, frame):
+        if signum == signal.SIGINT:
+            raise KeyboardInterrupt
+        if not any(t.name == repeat.__name__ for t in threading.enumerate()):
+            threading.Thread(target=repeat, args=(signum,), name=repeat.__name__,
+                             daemon=True).start()
+        sys.exit(128 + signum)
+
+    def clean_up():
+        for s in previous:
+            signal.signal(s, signal.SIG_IGN)
+        cleaning.set()
+
+    previous = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+                if signal.getsignal(s) not in (signal.SIG_IGN, None)}
+    try:
+        for s in previous:
+            signal.signal(s, stop)
+        yield clean_up
+    finally:
+        cleaning.set()
+        for s, handler in previous.items():
+            signal.signal(s, handler)
+
+
 @contextlib.contextmanager
 def start_dask(
     num_workers: int,
@@ -80,7 +133,8 @@ def start_dask(
       - ``"slurm"``: a SLURMCluster; ``scale(num_workers)`` submits sbatch jobs, whose
         script exports the rest of the config (:func:`worker_config_exports`).
 
-    Tears the cluster (and its SLURM jobs) down on exit. ``effective_config_path`` (a
+    Tears the cluster (and its SLURM jobs) down on exit, also when the process is stopped by
+    Ctrl-C, ``kill`` (not ``kill -9``) or its terminal closing. ``effective_config_path`` (a
     ``.yaml`` file, or a directory, created if missing) records the merged config, worth
     keeping with a run.
     """
@@ -108,36 +162,46 @@ def start_dask(
 
     dask.config.update(dask.config.config, config)  # load YAML into dask's global config
 
-    if cluster_type == "local":
-        from dask.distributed import LocalCluster
+    with _stop_signals_raise() as cleaning_up:
+        if cluster_type == "local":
+            from dask.distributed import LocalCluster
 
-        cluster = LocalCluster(n_workers=num_workers, threads_per_worker=1)
-    elif cluster_type == "slurm":
-        from dask_jobqueue import SLURMCluster
+            cluster = LocalCluster(n_workers=num_workers, threads_per_worker=1)
+        elif cluster_type == "slurm":
+            from dask_jobqueue import SLURMCluster
 
-        # reads jobqueue.slurm.* from config; the rest reaches workers through the prologue
-        cluster = SLURMCluster(job_script_prologue=_THREAD_PIN + worker_config_exports(config))
-        cluster.scale(num_workers)                               # <-- submits sbatch jobs
-    else:
-        raise ValueError(f"unsupported cluster type: {cluster_type!r}")
+            # reads jobqueue.slurm.* from config; the rest reaches workers through the prologue
+            cluster = SLURMCluster(
+                job_script_prologue=_THREAD_PIN + worker_config_exports(config))
+        else:
+            raise ValueError(f"unsupported cluster type: {cluster_type!r}")
 
-    client = Client(cluster)
-    try:
+        client = None
         try:
-            client.wait_for_workers(num_workers, timeout=wait_timeout)
-        except TimeoutError:
-            logger.warning(
-                "Not all workers up within %ss; proceeding with whatever is up "
-                "(more will join as SLURM schedules them).",
-                wait_timeout,
+            if cluster_type == "slurm":
+                cluster.scale(num_workers)                       # <-- submits sbatch jobs
+            client = Client(cluster)
+            try:
+                client.wait_for_workers(num_workers, timeout=wait_timeout)
+            except TimeoutError:
+                logger.warning(
+                    "Not all workers up within %ss; proceeding with whatever is up "
+                    "(more will join as SLURM schedules them).",
+                    wait_timeout,
+                )
+            logger.info(
+                "[%s] %d workers requested. Dashboard: %s",
+                label,
+                num_workers,
+                client.dashboard_link,
             )
-        logger.info(
-            "[%s] %d workers requested. Dashboard: %s",
-            label,
-            num_workers,
-            client.dashboard_link,
-        )
-        yield client
-    finally:
-        client.shutdown()
-        client.close()
+            yield client
+        finally:
+            cleaning_up()
+            logger.info("[%s] shutting the cluster down", label)
+            try:
+                if client is not None:
+                    client.shutdown()
+                    client.close()
+            finally:
+                cluster.close()                                  # <-- cancels the jobs

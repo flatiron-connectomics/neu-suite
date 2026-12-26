@@ -14,7 +14,8 @@ measurement of published meshes and **skeletons**.
   its tracers build on [`kimimaro`] and `dijkstra3d`. `neu-skel run` adds skeletons
   to a work dir this package's `run` has indexed, writing them into the same volume,
   metrics DB and run summary. Everything that reads or measures skeletons — `neu_vol.readback`,
-  `neu-morpho measure skeletons`, path distances — is here and needs no GPL code.
+  `neu-morpho measure skeletons`, path distances, splitting a neuron's synapses into zones
+  (`neu_morpho.measure.synaptic_zones`) — is here and needs no GPL code.
 
 Large segments — whose binary mask over a big bounding box would OOM (the failure
 mode this package is designed around) — are meshed **chunked and stitched**
@@ -270,6 +271,33 @@ area without checking the bias against `decimation_fraction=1.0` on a sample.
 [`vol2mesh`]: https://github.com/janelia-flyem/vol2mesh
 [`kimimaro`]: https://github.com/seung-lab/kimimaro
 [`neu-skel`]: https://github.com/flatiron-connectomics/neu-skel
+
+## Synaptic zones
+
+`neu_morpho.measure.synaptic_zone_tables` splits each neuron's synapses into zones: groups
+separated by bare neurite, such as a dendrite and an axon terminal. A zone is described by its
+numbers of inputs and outputs, not named, and a neuron may have one zone or many.
+
+```python
+from neu_draw import sources
+from neu_morpho.measure import ZoneSettings, synaptic_zone_tables
+
+bodies = [101, 102]
+settings = ZoneSettings(cut_spread=0.4, join_nm=5000, stability_runs=20)
+sites, zones = synaptic_zone_tables(
+    sources.body_skeletons(volume, bodies), synapses, settings,
+    frame=sources.volume_frame(volume, 0), meshes=sources.body_meshes(volume, bodies, lod=0))
+```
+
+`synapses` is a table with a row per connection: `pre_body`, `post_body`, and the positions
+`pre_x` … `post_z` in voxels. `sites` has a row per synaptic site with its zone, `zones` a row
+per zone with its counts. The settings depend on the animal; `help(ZoneSettings)` explains
+each. `stability_runs` repeats the split with small changes and keeps the most common number
+of zones; `stability` in `zones` is the share of the runs that agree, so low values are the
+neurons to check by eye.
+
+Where two neurites of one neuron touch, a segmentation can fuse them, and paths and zones then
+cut across the contact. `neu-proc separate-contacts` separates them first.
 
 ## License
 

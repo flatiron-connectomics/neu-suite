@@ -9,6 +9,7 @@ skeletonization):
   ``as_completed`` (incremental, durable results) or serially.
 - ``Manifest``: a single-writer completion log for resume + intent tracking.
 - ``iter_blocks`` / ``Block``: tile an N-d shape into chunk blocks.
+- ``progress_line`` / ``progress_bar``: text progress for a ``progress`` command.
 
 Config templates are under ``blockrun/configs/``; ``docs/dask-slurm.md`` is the guide.
 """
@@ -19,6 +20,7 @@ from .dask_config import (ConfigKeyError, bundled_configs, deep_merge, load_conf
                           resolve_config, unknown_keys, write_effective_config)
 from .engine import Block, block_map, idempotent, iter_blocks
 from .manifest import Manifest
+from .progress import progress_bar, progress_line
 
 
 # `start_dask` is imported on first access (PEP 562): `dask.distributed` costs ~1 s, and
@@ -50,4 +52,6 @@ __all__ = [
     "idempotent",
     "iter_blocks",
     "Manifest",
+    "progress_bar",
+    "progress_line",
 ]

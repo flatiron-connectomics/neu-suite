@@ -16,10 +16,9 @@ from .compartments import (joint_counts, semantic_label_names,
                            verify_compartments)
 from .driver import resolve_keep, sweep_volumes
 from .skeletons import skeleton_columns, sweep_skeletons
-from .paths import (attach_points, bridge_gaps, compartment_graph, dvid_roi_region,
-                    near_points_region,
-                    path_distances, synapse_distance_table, synapse_distances,
-                    volume_roi_region)
+from .paths import (attach_along_surface, attach_points, bridge_gaps, compartment_graph,
+                    dvid_roi_region, near_points_region, path_distances,
+                    synapse_distance_table, synapse_distances, volume_roi_region)
 from .metrics import (cable_length_nm, diameter_stats, frustum_area_nm2,
                       frustum_volume_nm3, max_radius_nm, measure_skeleton, topology,
                       weighted_quantile)
@@ -29,6 +28,7 @@ from .sweep import (DEFAULT_BLOCK, DEFAULT_VOXEL_NM, SweepTotals, bin_to_nodes,
                     blob_signal, blocks_from_mask, cable_shares, count_labels,
                     log_bin_edges, mean_cross_section, node_radii, roi_block_mask,
                     weighted_histogram)
+from .zones import ZoneSettings, synaptic_zone_tables, synaptic_zones
 
 __all__ = [
     # per-skeleton metrics
@@ -41,6 +41,7 @@ __all__ = [
     "topology",
     "weighted_quantile",
     # path length from a reference region, for synapses on a skeleton
+    "attach_along_surface",
     "attach_points",
     "bridge_gaps",
     "compartment_graph",
@@ -50,6 +51,10 @@ __all__ = [
     "synapse_distance_table",
     "synapse_distances",
     "volume_roi_region",
+    # groups of a cell's synapses separated by bare neurite
+    "ZoneSettings",
+    "synaptic_zone_tables",
+    "synaptic_zones",
     # the block-mapped driver (the only part that opens a store)
     "resolve_keep",
     "sweep_volumes",

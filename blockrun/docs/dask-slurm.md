@@ -41,8 +41,9 @@ same code running locally and on SLURM** by swapping one config.
 - The driver typically runs on a **workstation or login node**, workers on
   **compute nodes**, connected over **ethernet — no InfiniBand needed** for
   loosely-coupled maps. **The driver must stay alive for the whole run** (use
-  `tmux`/`nohup`/a background process); if it dies, the cluster and its SLURM
-  jobs are torn down.
+  `tmux`/`nohup`/a background process). Stopping it with Ctrl-C or `kill`, or closing
+  its terminal, cancels the SLURM jobs; after `kill -9` or a crash of its machine,
+  `scancel` them yourself.
 
 ---
 
@@ -76,7 +77,7 @@ What it does for you, and why each part exists:
 - **Names the SLURM job after the calling command**, so `squeue` says which tool
   submitted it.
 - **Tears the cluster down** — and `scancel`s its jobs — on exit, including on
-  exception.
+  an exception, Ctrl-C, `kill` or a closed terminal.
 - `effective_config_path=<run dir>` records the **merged** config beside the run.
   With layered overrides, "what settings did this run actually use" is otherwise
   only answerable by replaying the merge by hand.

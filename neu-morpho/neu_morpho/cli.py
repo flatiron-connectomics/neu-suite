@@ -72,7 +72,7 @@ import math
 import os
 import time
 
-from blockrun import bundled_configs, load_config
+from blockrun import bundled_configs, load_config, progress_line
 
 from neu_morpho.config import MeshConfig
 from neu_morpho.metrics_db import MetricsDB
@@ -660,9 +660,7 @@ def _cmd_measure_progress(args) -> int:
             done, m = counts.get(st, 0), meta.get(st, {})
             total = m.get("total")
             if total:
-                frac = done / total
-                bar = "#" * int(24 * frac) + "." * (24 - int(24 * frac))
-                print(f"{st:6s} [{bar}] {done:>7d}/{total:<7d} {100*frac:5.1f}%")
+                print(progress_line(st, "block", done, total))
             else:
                 # A stage that ran before the total was recorded, or a killed driver.
                 print(f"{st:6s} {done:>7d} blocks done, total unrecorded")

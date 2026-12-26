@@ -37,7 +37,7 @@ import each other.
 
 ## Which one do I want?
 
-You almost certainly want a **command**, and there are seven:
+You almost certainly want a **command**, and there are eight:
 
 ::::{grid} 2
 :::{grid-item-card} `neu-vol`
@@ -59,6 +59,10 @@ Anything a **viewer** consumes: a shareable link or a state, a layer of your own
 coordinates, a layer of boxes showing where a sparse volume's data is. The other three
 write data and know nothing about neuroglancer.
 :::
+:::{grid-item-card} `neu-proc`
+A copy of a segmentation in which neurons no longer touch themselves, cut along the
+membranes an affinity volume shows, for meshes and skeletons that follow each neurite.
+:::
 :::{grid-item-card} `neu-eval`
 How good is a segmentation? Variation of information, adapted Rand, matching and
 completeness against a reference labeling — and a ranked, located list of where the two
@@ -76,12 +80,12 @@ GPU node with neuVid, labels each frame and encodes the video.
 :::
 ::::
 
-Four packages have no command. `neu-lib` holds the types they all share and `blockrun`
+Three packages have no command. `neu-lib` holds the types they all share and `blockrun`
 is the substrate they all run on; `neu-draw` is a notebook library — it draws meshes,
 skeletons and synapse points locally with pygfx, where `neu-glance` sends a state to a
-remote neuroglancer. `neu-proc` is the newest and the least finished: array-in, array-out
-processing functions, with the blockwise machinery that will make them correct across
-block boundaries designed but not built.
+remote neuroglancer. `neu-proc` is the newest and the least finished: besides its one
+command it holds array-in, array-out processing functions, with the blockwise machinery
+that will make them correct across block boundaries designed but not built.
 
 **Start at the [cheat sheet](_generated/cheatsheet.md)** — every subcommand on one page
 with its synopsis. The [CLI reference](cli/index.md) has the full flag-by-flag detail,

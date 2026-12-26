@@ -20,7 +20,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 import numpy as np
 
-from neu_lib import InsideFn, Skeleton
+from neu_lib import InsideFn, Mesh, Skeleton
 
 #: Per-synapse status values.
 OK = "ok"
@@ -188,6 +188,48 @@ def attach_points(skeleton: Skeleton, points_zyx_nm: Any) -> dict[str, np.ndarra
         edge[s:s + step], t[s:s + step], dist2[s:s + step] = best, tt[rows, best], dd[rows, best]
     position = a[edge] + t[:, None] * seg[edge]
     return {"edge": edge, "t": t, "position": position, "snap_nm": np.sqrt(dist2)}
+
+
+def attach_along_surface(skeleton: Skeleton, mesh: Mesh, points_zyx_nm: Any) -> dict[str, np.ndarray]:
+    """The skeleton vertex nearest each point **along the mesh surface**.
+
+    Where two branches run side by side, the nearest edge (:func:`attach_points`) can belong
+    to the wrong one; the surface connects a point only to its own branch. Use the finest
+    mesh: a coarse one can fuse touching branches.
+
+    Returns ``{"vertex", "snap_nm", "on_surface"}``. ``snap_nm`` is the straight distance to
+    the vertex. Where no surface path reaches the skeleton (a separate mesh piece),
+    ``on_surface`` is False and the vertex is the nearer end of the nearest edge.
+    """
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+    from scipy.spatial import cKDTree
+
+    pts = np.asarray(points_zyx_nm, dtype=np.float64).reshape(-1, 3)
+    skel_v = skeleton.vertices_zyx_nm.astype(np.float64)
+    line = attach_points(skeleton, pts)
+    ends = skeleton.edges[line["edge"]]
+    vertex = np.where(line["t"] < 0.5, ends[:, 0], ends[:, 1]).astype(np.int64)
+    on_surface = np.zeros(len(pts), dtype=bool)
+
+    v = np.asarray(mesh.vertices_zyx_nm, dtype=np.float64)
+    f = np.asarray(mesh.faces, dtype=np.int64).reshape(-1, 3)
+    if len(pts) and len(f):
+        e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
+        e = np.unique(e[e[:, 0] != e[:, 1]], axis=0)
+        graph = coo_matrix((np.maximum(_lengths(v, e), _MIN_EDGE_NM), (e[:, 0], e[:, 1])),
+                           shape=(len(v), len(v))).tocsr()
+        tree = cKDTree(v)
+        anchor = tree.query(skel_v)[1]          # each skeleton vertex's place on the surface
+        owner = np.full(len(v), -1, dtype=np.int64)
+        owner[anchor] = np.arange(len(anchor))
+        nearest = dijkstra(graph, directed=False, indices=np.unique(anchor), min_only=True,
+                           return_predecessors=True)[2]
+        reached = nearest[tree.query(pts)[1]]
+        on_surface = reached >= 0
+        vertex[on_surface] = owner[reached[on_surface]]
+    return {"vertex": vertex, "snap_nm": np.linalg.norm(skel_v[vertex] - pts, axis=1),
+            "on_surface": on_surface}
 
 
 # --------------------------------------------------------------------------- #

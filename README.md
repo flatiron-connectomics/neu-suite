@@ -15,7 +15,7 @@ the cheat sheet if you just need to remember a flag.
 | [neu-morpho](neu-morpho/) | meshes, measurement of meshes and skeletons, and the `neu-morpho` command (the skeleton tracers are a separate, GPL-licensed repository, [neu-skel](https://github.com/flatiron-connectomics/neu-skel)) |
 | [neu-mark](neu-mark/) | DVID annotations into tables and precomputed sources, and the `neu-mark` command |
 | [neu-glance](neu-glance/) | neuroglancer states, layers and links, and the `neu-glance` command |
-| [neu-proc](neu-proc/) | array processing: filters, label tools, distance transforms. Library only, no command. |
+| [neu-proc](neu-proc/) | array processing: filters, label tools, distance transforms, and the `neu-proc` command, which cuts neurons apart where they touch themselves |
 | [neu-draw](neu-draw/) | local 3D rendering in Jupyter, on pygfx. Library only, no command. |
 | [neu-eval](neu-eval/) | comparison metrics against a reference labeling, and the `neu-eval` command |
 | [neu-recipe](neu-recipe/) | recipes of the other commands, run in order with a record of every run, the volume library they name volumes from, and the `neu-recipe` command. Standard library only. |
@@ -56,9 +56,10 @@ the packages that write data.
 happens*. neu-glance emits a state for a remote neuroglancer, neu-draw draws pixels in
 the notebook.
 
-**neu-proc is the newest and the least finished.** Only the pure half exists — array in,
+**neu-proc is the newest and the least finished.** Most of it is the pure half — array in,
 array out — and that is a phasing choice rather than a stub: an op that works on one array
-is the reference the blockwise runner will be checked against. It is also the one package
+is the reference the blockwise runner will be checked against. One operation runs over a
+whole volume, `neu-proc separate-contacts`. It is also the one package
 whose every dependency is pip-installable, so its CI runs every test rather than skipping
 the conda-only paths.
 
